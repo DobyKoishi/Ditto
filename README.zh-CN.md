@@ -7,7 +7,7 @@
 <p align="center">
   面向 Windows x64 的 Xbox Series 兼容层，自带原生 WinUI 3 桌面界面。
   <br />
-  <strong>v0.5.0</strong> · Windows 10/11 x64 · GPL-3.0-or-later · <a href="README.md">English</a>
+  <strong>v0.7.0</strong> · Windows 10/11 x64 · GPL-3.0-or-later · <a href="README.md">English</a>
 </p>
 
 <p align="center">
@@ -16,7 +16,7 @@
 
 ---
 
-Ditto 用于在 Windows 10/11 x64 上原生运行受支持的 Xbox Series 游戏文件（`1.0.2.1`）。它在 Hustler / larp 兼容层基础上整合了 DLSS 光线重建、原始反射优化、拍照模式截图保存、离线成就系统以及帧时间调优补丁，并配备中英文双语 WinUI 3 桌面界面，直接打开 `Ditto.exe` 即可管理与启动。
+Ditto 用于在 Windows 10/11 x64 上原生运行受支持的 Xbox Series 游戏文件（`1.0.2.1`）。它在 Hustler / larp 兼容层基础上提供本地着色器包构建、紧急贴图优先队列、DLSS 光线重建、原始反射、拍照模式截图保存、离线成就与帧时间调优，并附带中英文双语 WinUI 3 桌面启动器（`Ditto.exe`）。
 
 > **免责声明：** 本仓库及 Release 发布包**不包含**游戏本体文件、资源、存档、着色器缓存或专有 SDK 动态库（DLSS、Streamline、FSR、XeSS、ReShade）。请自行准备合法的游戏副本及所需的可选运行库。
 
@@ -50,6 +50,8 @@ Ditto 用于在 Windows 10/11 x64 上原生运行受支持的 Xbox Series 游戏
 
 | 版本 / 场景 | Draws/frame | 原生 FPS | 中位帧时间 | p95 / p99 | VRAM（已用 / 预算） | 备注 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| **Ditto v0.7.0 PGO（本地 pack，预热后）** | - | **45.5 - 47.7** | **20.7 ms** | - / **26.4 ms** | 9,188 / 10,128 MB | `ditto_packer.exe` 构建包，`0` 缺失着色器，`Errors: 0` |
+| **Ditto v0.7.0 PGO（`bench3way`）** | 4,641 - 4,736 | **40.0 - 41.5** | **23.9 - 24.9 ms** | - / **28.1 - 34.6 ms** | 9,055-9,075 / 10,165 MB | 紧急贴图队列 + 双 `joined` 键（`0` 崩溃，`0` 无效等待） |
 | **Ditto v0.5.0 PGO（`testspot`）** | 5,248 | **44.7 - 46.1** | **21.4 - 21.6 ms** | 24.8-27.5 / 29.5-32.5 ms | 10,100-10,110 / 10,528 MB | 定点机位，帧时间平稳，0 崩溃 |
 | **Ditto v0.5.0 PGO（`LARP_RR_RAW_NO_SSR=0`）** | 4,594 - 4,689 | **40.7 - 42.5** | **23.3 - 24.7 ms** | 29.2-31.8 / 31.4-34.6 ms | 9,058-9,093 / 10,396-10,421 MB | 与 LMB 0.8.1 同 draw 负载下 **+7.0~8.1 fps** |
 | **Ditto v0.5.0 PGO（默认 `NO_SSR=1`）** | 5,262 - 5,356 | **35.2 - 37.0** | **26.8 - 28.6 ms** | 30.1-33.0 / 31.4-45.5 ms | - | Beer RR 下抑制 SSR 叠影；draw 多约 650 仍快于 LMB |
@@ -73,23 +75,22 @@ Ditto 用于在 Windows 10/11 x64 上原生运行受支持的 Xbox Series 游戏
 
 游戏内快捷键：
 - **F9**：性能监控面板
-- **F10**：游戏内设置菜单（与启动器统一配色风格）
+- **F10**：游戏内设置菜单
 
-## v0.7.0 更新亮点
+## v0.7.0 更新内容
 
-- **本地生成 `render.pack`（`ditto_packer.exe`）**：直接从玩家自己的游戏文件在本机一次性构建 `render.pack`（支持取消续传与 NVIDIA/AMD/Intel 适配），发布包无需附带游戏派生着色器，并将 `render.pipelines` 压缩为 `render.pipelines.gz`（约 1.16 MB）。
+- **本地生成 `render.pack`（`core\ditto_packer.exe`）**：直接从玩家自己的游戏文件在本机一次性构建 `render.pack`（支持取消后断点续传，自动按 NVIDIA / AMD / Intel 传参），发布包不含游戏派生着色器，管线元数据压缩为 `core\render.pipelines.gz`（约 1.16 MB）。
 - **紧急贴图优先队列**：`views.bring(slot)` 等待的贴图会优先排到 CPU 布局与 GPU 拷贝队列最前（`to_the_front` / `Files::first`），改善快速转动视角时的卡顿且不增加显存抖动。
 - **双 `joined` 键支持**：同时兼容旧版 `FORMS` 哈希与 Darner 的 `blake3(n)` 编号键，确保本地生成的着色器包无缝匹配。
-- **OOBE 与系统页集成**：首次引导缺少 `hustler.exe` 或 `render.pack` 时自动构建（带进度条、取消与重试，已存在则跳过），并在 **系统** 页提供状态展示与手动重建入口。
+- **首次引导自动构建与手动重建**：首次启动缺少 `hustler.exe` 或 `render.pack` 时自动构建（带进度、取消与重试，已存在则跳过），并在 **系统** 页提供状态查看与手动重建入口。
 
-## v0.5.0 亮点回顾
+## 核心功能
 
-- **面向所有玩家的画质预设**：四个预设仅调整渲染质量项，**不再覆盖**玩家的分辨率、显示模式、HDR、帧率上限、超分方式、DLSS 预设或帧生成选择。
-- **拍照模式 PNG 保存与相册**：挂钩 `XAppCaptureTakeScreenshot`（`0x55D_E988`），按 VODKA 同命名规则将截图保存到 `<data>/screenshots/`；新增 **相册** 页面，支持缩略图网格、灯箱浏览、复制图片、定位文件、删除确认以及一键从 VODKA / LMB 导入。
-- **离线成就与存档同步**：内置 55 项完整成就目录（1000 G）、读档 60 秒静默导入窗口、原子落盘与游戏内解锁提示；新增 **成就** 页面支持筛选、搜索、隐藏成就防剧透开关、同步与备份重置。
-- **流体 OOBE 与老用户检测**：奔跑红兔平滑缓动过渡为白色轮廓并展开流体背景，硬件摘要移至底部居中；检测到已有配置时显示“检测到你之前已配置过 Ditto”，检测到已编译缓存自动跳过编译提示。
-- **性能与硬件识别修复**：恢复可移植 AVX2 + PGO 构建，门控 `bilateral3` 中多余的天空纹理读取，并修复 16 GB 物理内存（可用 15.7-15.9 GB）被误判为 `Series S` 的问题。
-- **界面打磨与轻动效**：恢复 WinUI 3 标准左侧导航指示条，修复按钮对齐与截断，提亮深色模式猩红文字 `#FF858E` 保证对比度，加入遵循系统设置的轻量过渡动画，并消除幻影 `Ctrl+K` 提示。
+- **不覆盖分辨率的画质预设**：四个预设仅调整渲染质量项，**不会改动**玩家的分辨率、显示模式、HDR、帧率上限、超分方式、DLSS 预设或帧生成设置。
+- **拍照模式 PNG 保存与相册**：挂钩 `XAppCaptureTakeScreenshot`（`0x55D_E988`），按 VODKA 同命名规则保存到 `<data>/screenshots/`；内置 **相册** 页面支持缩略图网格、灯箱浏览、复制图片、定位文件、删除确认及 VODKA / LMB 导入。
+- **离线成就与存档同步**：内置 55 项完整成就目录（1000 G）、读档 60 秒静默导入窗口、原子落盘与游戏内解锁提示；**成就** 页面支持筛选、搜索、隐藏成就防剧透开关、同步与备份重置。
+- **首次启动检测与数据导入**：自动扫描游戏目录、已有 Ditto 配置及 VODKA / LMB 安装，将导入的配置、存档与键位复制到 Ditto 独立目录，检测到已编译缓存自动跳过编译提示。
+- **可移植 AVX2 + PGO 与硬件识别**：采用 `+avx2,+fma,+bmi1,+bmi2` 与 PGO 构建（不使用 `target-cpu=native`），在 `!has_depth` 下门控 `bilateral3` 多余天空贴图读取，并准确识别 16 GB 物理内存（可用 15.7-15.9 GB）以给出合适预设建议。
 
 ## 画质预设
 
@@ -156,7 +157,9 @@ Ditto 在开发与调优过程中使用了或参考了以下开源项目与社�
 
 ```powershell
 cargo check --locked -p hustler-game
-cargo build --release --locked -p hustler-game
+cargo build --release --locked -p hustler-game --lib
+cargo build --release --locked -p hustler-game --bin hustler
+cargo build --release --locked -p darner-pack --bin ditto_packer
 ```
 
 可移植 AVX2 构建可传入 `-Ctarget-feature=+avx2,+fma,+bmi1,+bmi2`。

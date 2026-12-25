@@ -7,7 +7,7 @@
 <p align="center">
   A tuned Windows x64 Xbox Series compatibility layer with a native WinUI 3 desktop interface.
   <br />
-  <strong>v0.5.0</strong> · Windows 10/11 x64 · GPL-3.0-or-later · <a href="README.zh-CN.md">简体中文</a>
+  <strong>v0.7.0</strong> · Windows 10/11 x64 · GPL-3.0-or-later · <a href="README.zh-CN.md">简体中文</a>
 </p>
 
 <p align="center">
@@ -16,7 +16,7 @@
 
 ---
 
-Ditto runs supported Xbox Series game files (build `1.0.2.1`) natively on Windows 10/11 x64. It pairs a tuned Hustler / larp runtime focused on DLSS Ray Reconstruction, clean raw reflections, Photo Mode screenshots, offline achievements, and frame-time stability with a bilingual WinUI 3 desktop interface that opens directly from `Ditto.exe`.
+Ditto runs supported Xbox Series game files (build `1.0.2.1`) natively on Windows 10/11 x64. It combines a tuned Hustler / larp runtime (local shader pack generation, urgent texture streaming, DLSS Ray Reconstruction, raw reflections, Photo Mode screenshots, and offline achievements) with a bilingual WinUI 3 desktop launcher (`Ditto.exe`).
 
 > **Legal notice:** This repository and its releases do **not** include game files, game assets, saves, shader caches, or proprietary SDK binaries (DLSS, Streamline, FSR, XeSS, ReShade). Supply your own copy of the title and optional third-party runtimes.
 
@@ -50,6 +50,8 @@ Common matched settings across all runs:
 
 | Build / Scenario | Draws/frame | Native FPS | Median Frame Time | p95 / p99 | VRAM (Used / Budget) | Notes |
 | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| **Ditto v0.7.0 PGO (local pack, warmed)** | - | **45.5 to 47.7** | **20.7 ms** | - / **26.4 ms** | 9,188 / 10,128 MB | `ditto_packer.exe` pack, `0` missing programs, `Errors: 0` |
+| **Ditto v0.7.0 PGO (`bench3way`)** | 4,641 - 4,736 | **40.0 to 41.5** | **23.9 to 24.9 ms** | - / **28.1 to 34.6 ms** | 9,055-9,075 / 10,165 MB | Urgent texture queue + dual joined keys (`0` panics, `0` vain waits) |
 | **Ditto v0.5.0 PGO (`testspot`)** | 5,248 | **44.7 to 46.1** | **21.4 to 21.6 ms** | 24.8-27.5 / 29.5-32.5 ms | 10,100-10,110 / 10,528 MB | Fixed `testspot` camera, flat pacing, 0 panics |
 | **Ditto v0.5.0 PGO (`LARP_RR_RAW_NO_SSR=0`)** | 4,594 - 4,689 | **40.7 to 42.5** | **23.3 to 24.7 ms** | 29.2-31.8 / 31.4-34.6 ms | 9,058-9,093 / 10,396-10,421 MB | Same draw load as LMB 0.8.1 (**+7.0 to +8.1 fps**) |
 | **Ditto v0.5.0 PGO (default `NO_SSR=1`)** | 5,262 - 5,356 | **35.2 to 37.0** | **26.8 to 28.6 ms** | 30.1-33.0 / 31.4-45.5 ms | - | Suppresses SSR ghosting under Beer RR; still ahead of LMB with ~650 more draws/frame |
@@ -73,23 +75,22 @@ Common matched settings across all runs:
 
 While playing:
 - **F9**: performance overlay
-- **F10**: in-game settings menu (themed to match Ditto)
+- **F10**: in-game settings menu
 
 ## What's New in v0.7.0
 
-- **Local `render.pack` generation (`ditto_packer.exe`)**: Builds `render.pack` directly on your PC from your own game files (supports resume on cancel and NVIDIA/AMD/Intel flags), shrinking the standalone release package by excluding game-derived shader binaries and compressing `render.pipelines` metadata into `render.pipelines.gz` (~1.16 MB).
-- **Urgent texture priority queue**: Promotes textures waited on by `views.bring(slot)` to the front of both CPU layout and GPU copy queues (`to_the_front` / `Files::first`) to reduce rapid camera-turn stalls without raising VRAM thrashing.
-- **Dual joined mesh+pixel keys**: Supports both legacy `FORMS` hashes and Darner's `blake3(n)` numbered joined shader keys so locally generated packs run seamlessly.
-- **OOBE & System integration**: Automatically builds `hustler.exe` and `render.pack` during first-run setup when missing (with live progress, cancel/retry, and skip-when-present), plus status and manual rebuild inside **System**.
+- **Local shader pack generation (`core\ditto_packer.exe`)**: Builds `render.pack` directly on your PC from your own game files (supports cancel/resume and automatic NVIDIA / AMD / Intel target flags), keeping the release archive free of game-derived shader binaries. Pipeline metadata ships compressed as `core\render.pipelines.gz` (~1.16 MB).
+- **Urgent texture priority queue**: Promotes textures waited on by `views.bring(slot)` to the front of both CPU layout and GPU copy queues (`to_the_front` / `Files::first`) to reduce rapid camera-turn stalls without extra VRAM thrashing.
+- **Dual joined mesh+pixel keys**: Supports both legacy `FORMS` hashes and Darner's `blake3(n)` numbered joined shader keys so locally generated packs resolve cleanly.
+- **Automatic first-run build & manual rebuild**: First-run setup generates `hustler.exe` and `render.pack` when missing (with progress, cancel, and retry, skipping when already present), and **System** exposes shader pack status and manual rebuild controls.
 
-## Highlights from v0.5.0
+## Key Capabilities
 
-- **Public-ready graphics presets**: All four presets only update rendering quality settings and **never overwrite** your output resolution, display mode, HDR, frame-rate cap, upscaler, DLSS preset, or Frame Generation choice.
-- **Photo Mode PNG screenshots + Gallery**: Hooks `XAppCaptureTakeScreenshot` (`0x55D_E988`) to save full-resolution PNGs under `<data>/screenshots/` (VODKA-compatible naming), viewable in the new **Gallery** tab with lightbox preview, copy, Explorer shortcut, delete confirmation, and VODKA/LMB photo import.
-- **Offline Achievements + save sync**: Full 55-entry catalog (1000 G), quiet 60-second import window on save load, atomic JSON/text storage, in-game unlock toast, and the new **Achievements** tab with All/Unlocked/Locked filters, search, spoiler toggle, and backup + reset.
-- **Fluid first-run OOBE & returning-user scan**: Smooth crimson running-rabbit to white mark morph over a living radial fluid mesh, bottom-center hardware summary, returning-user detection (`"Seems like you already configured Ditto before"`), and automatic compile-prompt skipping when caches already exist.
-- **Performance & hardware detection**: Restored portable AVX2 + PGO build for `hustler_game.dll`, gated redundant `bilateral3` sky texture loads behind `!has_depth`, and fixed 16 GB PCs reporting 15.7 to 15.9 GB usable RAM from being misclassified as `Series S`.
-- **UI polish & motion**: Restored standard WinUI 3 left navigation selection indicator, fixed button alignment and clipping across languages, brightened dark-mode accent text (`#FF858E`) for WCAG AA contrast, added lightweight Windows-animation-aware transitions, and removed phantom `Ctrl+K` accelerator tooltips.
+- **Resolution-safe graphics presets**: All four presets only update rendering quality settings and **never overwrite** output resolution, display mode, HDR, frame-rate cap, upscaler, DLSS preset, or Frame Generation choices.
+- **Photo Mode PNG screenshots + Gallery**: Hooks `XAppCaptureTakeScreenshot` (`0x55D_E988`) to save full-resolution PNGs under `<data>/screenshots/` (VODKA-compatible naming), with a built-in **Gallery** for lightbox preview, copy, Explorer shortcut, delete confirmation, and VODKA/LMB photo import.
+- **Offline Achievements + save sync**: Full 55-entry catalog (1000 G), quiet 60-second import window on save load, atomic storage, in-game unlock toast, and an **Achievements** tab with filters, search, spoiler toggle, and backup + reset.
+- **First-run setup & import**: Automatically scans for game folders, existing Ditto configs, and VODKA/LMB installs, copies imported settings/saves/bindings into Ditto's own folder, and skips pipeline prompts when caches are already built.
+- **Portable AVX2 + PGO & hardware detection**: Built with `+avx2,+fma,+bmi1,+bmi2` and PGO (no `target-cpu=native`), gates redundant `bilateral3` sky texture loads behind `!has_depth`, and accurately detects 16 GB RAM PCs (15.7-15.9 GB usable) for preset recommendations.
 
 ## Graphics Presets
 
@@ -156,7 +157,9 @@ Requires Rust 1.98.1 (pinned by `rust-toolchain.toml`) and Visual Studio C++ Bui
 
 ```powershell
 cargo check --locked -p hustler-game
-cargo build --release --locked -p hustler-game
+cargo build --release --locked -p hustler-game --lib
+cargo build --release --locked -p hustler-game --bin hustler
+cargo build --release --locked -p darner-pack --bin ditto_packer
 ```
 
 For portable AVX2 builds, pass `-Ctarget-feature=+avx2,+fma,+bmi1,+bmi2`.
