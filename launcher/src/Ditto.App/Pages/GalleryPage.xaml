@@ -1,0 +1,120 @@
+<Page
+    x:Class="Ditto.App.Pages.GalleryPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid>
+        <ScrollViewer VerticalScrollBarVisibility="Visible" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
+            <Grid Padding="28,20,28,28" HorizontalAlignment="Stretch">
+                <StackPanel Spacing="18" MaxWidth="1240" HorizontalAlignment="Stretch">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="GalleryTitleText" Grid.Column="0" Style="{StaticResource DittoPageTitleStyle}" VerticalAlignment="Center" />
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <Button x:Name="ImportPhotosBtn" Height="34" Padding="14,0" VerticalContentAlignment="Center" Click="ImportPhotos_Click" />
+                            <Button x:Name="OpenFolderBtn" Height="34" Padding="14,0" VerticalContentAlignment="Center" Click="OpenFolder_Click" />
+                            <Button x:Name="RefreshBtn" Height="34" Padding="14,0" VerticalContentAlignment="Center" Click="Refresh_Click" />
+                        </StackPanel>
+                    </Grid>
+
+                    <TextBlock x:Name="GalleryStatsText" FontSize="12" Style="{StaticResource DittoSecondaryTextStyle}" />
+
+                    <Border x:Name="EmptyCard" Style="{StaticResource DittoCardStyle}" Padding="36" Visibility="Collapsed">
+                        <StackPanel Spacing="10" HorizontalAlignment="Center" MaxWidth="440">
+                            <FontIcon Glyph="&#xEB9F;" FontSize="32" Foreground="{ThemeResource DittoTextSecondaryBrush}" HorizontalAlignment="Center" />
+                            <TextBlock x:Name="EmptyTitleText" Style="{StaticResource DittoSectionHeaderStyle}" HorizontalAlignment="Center" TextAlignment="Center" />
+                            <TextBlock x:Name="EmptyBodyText" Style="{StaticResource DittoSubtitleStyle}" HorizontalAlignment="Center" TextAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+
+                    <GridView
+                        x:Name="PhotosGrid"
+                        SelectionMode="None"
+                        IsItemClickEnabled="True"
+                        ItemClick="PhotosGrid_ItemClick"
+                        HorizontalAlignment="Stretch">
+                        <GridView.ItemContainerStyle>
+                            <Style TargetType="GridViewItem">
+                                <Setter Property="Margin" Value="0,0,14,14" />
+                                <Setter Property="Padding" Value="0" />
+                            </Style>
+                        </GridView.ItemContainerStyle>
+                    </GridView>
+                </StackPanel>
+            </Grid>
+        </ScrollViewer>
+
+        <!-- Lightbox Modal Viewer -->
+        <Grid
+            x:Name="LightboxOverlay"
+            Background="#DD0E0E0E"
+            Visibility="Collapsed"
+            KeyDown="LightboxOverlay_KeyDown"
+            IsTabStop="True">
+            <Grid Padding="28">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <Grid Grid.Row="0" Margin="0,0,0,12">
+                    <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                        <TextBlock x:Name="LightboxTitleText" FontSize="15" FontWeight="SemiBold" Foreground="#F5F5F5" VerticalAlignment="Center" />
+                        <TextBlock x:Name="LightboxMetaText" FontSize="12" Foreground="#B8B8B8" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <Button
+                        x:Name="LightboxCloseBtn"
+                        HorizontalAlignment="Right"
+                        Click="LightboxClose_Click"
+                        Background="#28FFFFFF"
+                        Foreground="#FFFFFF"
+                        BorderBrush="#40FFFFFF"
+                        BorderThickness="1"
+                        Padding="10,6"
+                        AutomationProperties.Name="Close viewer">
+                        <FontIcon Glyph="&#xE711;" FontSize="13" />
+                    </Button>
+                </Grid>
+
+                <Grid Grid.Row="1">
+                    <Image x:Name="LightboxImage" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <Button
+                        x:Name="LightboxPrevBtn"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Center"
+                        Width="44" Height="64"
+                        CornerRadius="8"
+                        Background="#44000000"
+                        BorderThickness="0"
+                        Foreground="#FFFFFF"
+                        Click="LightboxPrev_Click"
+                        AutomationProperties.Name="Previous photo">
+                        <FontIcon Glyph="&#xE76B;" FontSize="18" />
+                    </Button>
+                    <Button
+                        x:Name="LightboxNextBtn"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Center"
+                        Width="44" Height="64"
+                        CornerRadius="8"
+                        Background="#44000000"
+                        BorderThickness="0"
+                        Foreground="#FFFFFF"
+                        Click="LightboxNext_Click"
+                        AutomationProperties.Name="Next photo">
+                        <FontIcon Glyph="&#xE76C;" FontSize="18" />
+                    </Button>
+                </Grid>
+
+                <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center" Margin="0,14,0,0">
+                    <Button x:Name="LightboxOpenFolderBtn" Height="36" Padding="14,0" Background="#28FFFFFF" Foreground="#FFFFFF" BorderBrush="#40FFFFFF" BorderThickness="1" Click="LightboxReveal_Click" />
+                    <Button x:Name="LightboxCopyBtn" Height="36" Padding="14,0" Background="#28FFFFFF" Foreground="#FFFFFF" BorderBrush="#40FFFFFF" BorderThickness="1" Click="LightboxCopy_Click" />
+                    <Button x:Name="LightboxDeleteBtn" Height="36" Padding="14,0" Background="#44C81E2B" Foreground="#FFFFFF" BorderBrush="#88C81E2B" BorderThickness="1" Click="LightboxDelete_Click" />
+                </StackPanel>
+            </Grid>
+        </Grid>
+    </Grid>
+</Page>

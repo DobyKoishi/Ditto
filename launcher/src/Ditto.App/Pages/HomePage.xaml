@@ -1,0 +1,214 @@
+<Page
+    x:Class="Ditto.App.Pages.HomePage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Visible" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
+        <Grid Padding="28,20,28,28" HorizontalAlignment="Stretch">
+            <StackPanel Spacing="18" MaxWidth="1240" HorizontalAlignment="Stretch">
+
+            <InfoBar
+                x:Name="MissingPathBar"
+                Severity="Warning"
+                IsClosable="False"
+                IsOpen="False"
+                Message="{Binding Loc.HomeMissingPathsBanner}">
+                <InfoBar.ActionButton>
+                    <Button Content="{Binding Loc.NavSettings}" Click="OpenSettings_Click" />
+                </InfoBar.ActionButton>
+            </InfoBar>
+
+            <!-- Compact Launch Bar (no redundant icon/title/subtitle) -->
+            <Border x:Name="LaunchCard" Style="{StaticResource DittoCardStyle}" Padding="22,18">
+                <Grid ColumnSpacing="24">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="28" VerticalAlignment="Center">
+                        <Border
+                            x:Name="StateBadge"
+                            Background="{ThemeResource DittoStatusNeutralBg}"
+                            CornerRadius="5"
+                            Padding="10,4"
+                            VerticalAlignment="Center"
+                            Visibility="Collapsed">
+                            <TextBlock
+                                x:Name="StateText"
+                                Text="{Binding GameStateLabel}"
+                                FontSize="12"
+                                FontWeight="SemiBold"
+                                Foreground="{ThemeResource DittoTextSecondaryBrush}" />
+                        </Border>
+
+                        <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Loc.HomeOutputResLabel}" FontSize="11" Foreground="{ThemeResource DittoTextSecondaryBrush}" />
+                            <TextBlock Text="{Binding OutputResText}" FontSize="15" FontWeight="SemiBold" />
+                        </StackPanel>
+
+                        <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Loc.HomeRenderResLabel}" FontSize="11" Foreground="{ThemeResource DittoTextSecondaryBrush}" />
+                            <TextBlock Text="{Binding RenderResText}" FontSize="15" FontWeight="SemiBold" />
+                        </StackPanel>
+
+                        <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Loc.HomePlaytimeLabel}" FontSize="11" Foreground="{ThemeResource DittoTextSecondaryBrush}" />
+                            <TextBlock Text="{Binding TotalPlaytimeText}" FontSize="15" FontWeight="SemiBold" />
+                        </StackPanel>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                        <Button
+                            x:Name="QuickCompileButton"
+                            Height="40"
+                            Padding="16,0"
+                            VerticalContentAlignment="Center"
+                            HorizontalContentAlignment="Center"
+                            Click="QuickCompile_Click">
+                            <TextBlock x:Name="QuickCompileText" Text="Compile pipelines" VerticalAlignment="Center" />
+                        </Button>
+                        <Button
+                            x:Name="PrimaryPlayButton"
+                            Style="{StaticResource DittoAccentButtonStyle}"
+                            Height="40"
+                            MinWidth="136"
+                            Padding="20,0"
+                            VerticalContentAlignment="Center"
+                            HorizontalContentAlignment="Center"
+                            Click="PlayButton_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <FontIcon x:Name="PlayIcon" Glyph="&#xE768;" FontSize="13" VerticalAlignment="Center" />
+                                <TextBlock x:Name="PlayText" Text="{Binding Loc.PlayButton}" FontSize="14" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- Four Quality Presets Selector -->
+            <Border Style="{StaticResource DittoCardStyle}">
+                <StackPanel Spacing="12">
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="{Binding Loc.PresetsTitle}" Style="{StaticResource DittoSectionHeaderStyle}" VerticalAlignment="Center" />
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <Button x:Name="AutoConfigBtn" Content="Auto-configure for this PC" Click="AutoConfig_Click" />
+                            <Button Content="{Binding Loc.UndoButton}" IsEnabled="{Binding CanUndoPreset}" Click="UndoPreset_Click" />
+                        </StackPanel>
+                    </Grid>
+
+                    <Grid ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <Button x:Name="PresetSeriesSBtn" Grid.Column="0" MinHeight="64" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" VerticalContentAlignment="Center" Padding="14,10" Click="Preset_Click" Tag="series_s">
+                            <StackPanel Spacing="2">
+                                <TextBlock x:Name="PresetSTitle" Text="Series S" FontWeight="SemiBold" FontSize="14" Style="{StaticResource DittoPrimaryTextStyle}" />
+                                <TextBlock x:Name="PresetSSub" FontSize="11" TextTrimming="CharacterEllipsis" Style="{StaticResource DittoSecondaryTextStyle}" />
+                            </StackPanel>
+                        </Button>
+
+                        <Button x:Name="PresetSeriesXBtn" Grid.Column="1" MinHeight="64" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" VerticalContentAlignment="Center" Padding="14,10" Click="Preset_Click" Tag="series_x">
+                            <StackPanel Spacing="2">
+                                <TextBlock x:Name="PresetXTitle" Text="Series X" FontWeight="SemiBold" FontSize="14" Style="{StaticResource DittoPrimaryTextStyle}" />
+                                <TextBlock x:Name="PresetXSub" FontSize="11" TextTrimming="CharacterEllipsis" Style="{StaticResource DittoSecondaryTextStyle}" />
+                            </StackPanel>
+                        </Button>
+
+                        <Button x:Name="PresetSeriesXAdvBtn" Grid.Column="2" MinHeight="64" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" VerticalContentAlignment="Center" Padding="14,10" Click="Preset_Click" Tag="series_x_advanced">
+                            <StackPanel Spacing="2">
+                                <TextBlock x:Name="PresetXAdvTitle" Text="Series X Advanced" FontWeight="SemiBold" FontSize="14" Style="{StaticResource DittoPrimaryTextStyle}" />
+                                <TextBlock x:Name="PresetXAdvSub" FontSize="11" TextTrimming="CharacterEllipsis" Style="{StaticResource DittoSecondaryTextStyle}" />
+                            </StackPanel>
+                        </Button>
+
+                        <Button x:Name="PresetPs5ProBtn" Grid.Column="3" MinHeight="64" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" VerticalContentAlignment="Center" Padding="14,10" Click="Preset_Click" Tag="ps5_pro">
+                            <StackPanel Spacing="2">
+                                <TextBlock x:Name="PresetProTitle" Text="PS5 Pro" FontWeight="SemiBold" FontSize="14" Style="{StaticResource DittoPrimaryTextStyle}" />
+                                <TextBlock x:Name="PresetProSub" FontSize="11" TextTrimming="CharacterEllipsis" Style="{StaticResource DittoSecondaryTextStyle}" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- Balanced Two-Column Overview -->
+            <Grid ColumnSpacing="16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1.1*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Spacing="16">
+                    <Border x:Name="VramCard" Style="{StaticResource DittoCardStyle}">
+                        <StackPanel Spacing="10">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{Binding Loc.HomeVramCardTitle}" Style="{StaticResource DittoSectionHeaderStyle}" VerticalAlignment="Center" />
+                                <Button Grid.Column="1" Content="{Binding Loc.TrimToFitButton}" Click="TrimToFit_Click" Padding="10,4" FontSize="12" />
+                            </Grid>
+                            <TextBlock Text="{Binding VramRangeText}" FontSize="22" FontWeight="SemiBold" />
+                            <Grid
+                                x:Name="VramBarTrack"
+                                Height="8"
+                                CornerRadius="4"
+                                Background="{ThemeResource DittoBorderBrush}"
+                                HorizontalAlignment="Stretch"
+                                SizeChanged="VramBarTrack_SizeChanged">
+                                <Border
+                                    x:Name="VramBarFill"
+                                    Height="8"
+                                    CornerRadius="4"
+                                    HorizontalAlignment="Left"
+                                    Background="{ThemeResource DittoAccentBrush}"
+                                    Width="0" />
+                            </Grid>
+                            <TextBlock Text="{Binding VramStatusText}" FontSize="12" FontWeight="Medium" Foreground="{ThemeResource DittoAccentTextBrush}" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource DittoCardStyle}">
+                        <StackPanel Spacing="8">
+                            <TextBlock Text="{Binding Loc.HomeHardwareTitle}" Style="{StaticResource DittoSectionHeaderStyle}" />
+                            <TextBlock x:Name="GpuLineText" FontSize="13" />
+                            <TextBlock x:Name="CpuLineText" FontSize="13" Foreground="{ThemeResource DittoTextSecondaryBrush}" />
+                            <TextBlock x:Name="RamLineText" FontSize="13" Foreground="{ThemeResource DittoTextSecondaryBrush}" />
+                            <TextBlock x:Name="DriverLineText" FontSize="12" Foreground="{ThemeResource DittoTextSecondaryBrush}" />
+                            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,6,0,0">
+                                <Button Content="{Binding Loc.HomeOpenSaves}" Click="OpenSaves_Click" />
+                                <Button Content="{Binding Loc.HomeOpenLogs}" Click="OpenLogs_Click" />
+                                <Button Content="{Binding Loc.HomeOpenCache}" Click="OpenCache_Click" />
+                                <Button Content="{Binding Loc.HomeResetPlaytime}" Click="ResetPlaytime_Click" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <Border Grid.Column="1" Style="{StaticResource DittoCardStyle}">
+                    <StackPanel Spacing="10">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{Binding Loc.HomePreflightTitle}" Style="{StaticResource DittoSectionHeaderStyle}" VerticalAlignment="Center" />
+                            <Button Grid.Column="1" Content="{Binding Loc.RefreshButton}" Click="RefreshSystem_Click" Padding="10,4" FontSize="12" />
+                        </Grid>
+                        <StackPanel x:Name="PreflightPanel" Spacing="8" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+            </StackPanel>
+        </Grid>
+    </ScrollViewer>
+</Page>

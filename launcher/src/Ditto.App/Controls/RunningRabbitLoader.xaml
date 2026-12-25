@@ -1,0 +1,51 @@
+<UserControl
+    x:Class="Ditto.App.Controls.RunningRabbitLoader"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Width="168"
+    Height="120">
+    <Viewbox Stretch="Uniform">
+        <Canvas Width="140" Height="100">
+            <!-- Pure minimalist running-rabbit outline (zero eyes, mouth, nose, shadow, or speed lines) -->
+            <Canvas x:Name="RabbitGroup" Canvas.Left="20" Canvas.Top="4" Width="100" Height="100">
+                <Canvas.RenderTransform>
+                    <TransformGroup>
+                        <RotateTransform x:Name="BodyTilt" CenterX="50" CenterY="52" Angle="0" />
+                        <TranslateTransform x:Name="BodyBounce" X="0" Y="0" />
+                    </TransformGroup>
+                </Canvas.RenderTransform>
+
+                <Path
+                    x:Name="BodyPath"
+                    Stroke="#C81E2B"
+                    StrokeThickness="4.2"
+                    StrokeLineJoin="Round"
+                    StrokeStartLineCap="Round"
+                    StrokeEndLineCap="Round"
+                    Fill="Transparent" />
+
+                <Path
+                    x:Name="EarPath"
+                    Stroke="#C81E2B"
+                    StrokeThickness="4.2"
+                    StrokeLineJoin="Round"
+                    StrokeStartLineCap="Round"
+                    StrokeEndLineCap="Round"
+                    Fill="Transparent">
+                    <Path.RenderTransform>
+                        <RotateTransform x:Name="EarSwing" CenterX="65" CenterY="40" Angle="0" />
+                    </Path.RenderTransform>
+                </Path>
+
+                <Path
+                    x:Name="TailPath"
+                    Stroke="#C81E2B"
+                    StrokeThickness="4.0"
+                    StrokeLineJoin="Round"
+                    StrokeStartLineCap="Round"
+                    StrokeEndLineCap="Round"
+                    Fill="Transparent" />
+            </Canvas>
+        </Canvas>
+    </Viewbox>
+</UserControl>

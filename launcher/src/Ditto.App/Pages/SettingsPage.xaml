@@ -1,0 +1,95 @@
+<Page
+    x:Class="Ditto.App.Pages.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Visible" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
+        <Grid Padding="28,20,28,28" HorizontalAlignment="Stretch">
+            <StackPanel Spacing="18" MaxWidth="1240" HorizontalAlignment="Stretch">
+            <TextBlock Text="{Binding Loc.SettingsTitle}" Style="{StaticResource DittoPageTitleStyle}" />
+
+            <Grid ColumnSpacing="16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="1.25*" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Spacing="16">
+                    <Border x:Name="AppearanceCard" Style="{StaticResource DittoCardStyle}">
+                        <StackPanel Spacing="12">
+                            <TextBlock Text="{Binding Loc.SettingsAppearanceTitle}" Style="{StaticResource DittoSectionHeaderStyle}" />
+                            <ComboBox x:Name="LangCombo" Header="{Binding Loc.SettingsLanguageLabel}" HorizontalAlignment="Stretch" SelectionChanged="LangCombo_SelectionChanged">
+                                <ComboBoxItem Content="简体中文 (zh-CN)" Tag="zh-CN" />
+                                <ComboBoxItem Content="English (en-US)" Tag="en-US" />
+                            </ComboBox>
+                            <ComboBox x:Name="ThemeCombo" Header="{Binding Loc.SettingsThemeLabel}" HorizontalAlignment="Stretch" SelectionChanged="ThemeCombo_SelectionChanged" />
+                            <ToggleSwitch x:Name="RememberWindowToggle" Header="{Binding Loc.SettingsRememberWindow}" Toggled="BehaviorToggle_Toggled" />
+                            <ToggleSwitch x:Name="AutoMinimizeToggle" Header="{Binding Loc.SettingsAutoMinimize}" Toggled="BehaviorToggle_Toggled" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border x:Name="AboutCard" Style="{StaticResource DittoCardStyle}">
+                        <StackPanel Spacing="10">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <TextBlock Text="{Binding Loc.SettingsAboutTitle}" Style="{StaticResource DittoSectionHeaderStyle}" />
+                                <TextBlock Text="{Binding AppVersionText}" FontSize="12" Foreground="{ThemeResource DittoTextSecondaryBrush}" VerticalAlignment="Bottom" Margin="0,0,0,1" />
+                            </StackPanel>
+                            <TextBlock Text="{Binding Loc.SettingsAboutBody}" Style="{StaticResource DittoSubtitleStyle}" />
+                            <Border Height="1" Background="{ThemeResource DittoBorderBrush}" Margin="0,4" />
+                            <TextBlock Text="{Binding UpdateStatusSummary}" FontSize="12" Foreground="{ThemeResource DittoTextSecondaryBrush}" TextWrapping="Wrap" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button x:Name="CheckUpdatesBtn" Content="{Binding Loc.UpdateCheckButton}" Click="CheckUpdates_Click" />
+                                <Button x:Name="OpenReleaseBtn" Click="OpenRelease_Click" Visibility="Collapsed" />
+                            </StackPanel>
+                            <Button x:Name="RunOobeBtn" Content="{Binding Loc.SettingsRunOobe}" Click="RunOobe_Click" Margin="0,4,0,0" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <Border x:Name="PathsCard" Grid.Column="1" Style="{StaticResource DittoCardStyle}" VerticalAlignment="Top">
+                    <StackPanel Spacing="12">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="{Binding Loc.SettingsPathsTitle}" Style="{StaticResource DittoSectionHeaderStyle}" VerticalAlignment="Center" />
+                            <Button Grid.Column="1" Content="{Binding Loc.AutoDetectButton}" Click="AutoDetect_Click" />
+                        </Grid>
+
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                            <TextBox x:Name="GameDirBox" Header="{Binding Loc.SettingsGameDir}" LostFocus="PathsBox_LostFocus" />
+                            <Button Grid.Column="1" Content="{Binding Loc.BrowseButton}" VerticalAlignment="Bottom" Click="BrowseGameDir_Click" />
+                        </Grid>
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                            <TextBox x:Name="RuntimeExeBox" Header="{Binding Loc.SettingsRuntimeExe}" LostFocus="PathsBox_LostFocus" />
+                            <Button Grid.Column="1" Content="{Binding Loc.BrowseButton}" VerticalAlignment="Bottom" Click="BrowseRuntimeExe_Click" />
+                        </Grid>
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                            <TextBox x:Name="DataDirBox" Header="{Binding Loc.SettingsDataDir}" LostFocus="PathsBox_LostFocus" />
+                            <Button Grid.Column="1" Content="{Binding Loc.BrowseButton}" VerticalAlignment="Bottom" Click="BrowseDataDir_Click" />
+                        </Grid>
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                            <TextBox x:Name="CacheDirBox" Header="{Binding Loc.SettingsCacheDir}" LostFocus="PathsBox_LostFocus" />
+                            <Button Grid.Column="1" Content="{Binding Loc.BrowseButton}" VerticalAlignment="Bottom" Click="BrowseCacheDir_Click" />
+                        </Grid>
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                            <TextBox x:Name="BindingsPathBox" Header="{Binding Loc.SettingsBindingsPath}" LostFocus="PathsBox_LostFocus" />
+                            <Button Grid.Column="1" Content="{Binding Loc.BrowseButton}" VerticalAlignment="Bottom" Click="BrowseBindings_Click" />
+                        </Grid>
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                            <TextBox x:Name="ExtraModsBox" Header="{Binding Loc.SettingsExtraModsDir}" LostFocus="PathsBox_LostFocus" />
+                            <Button Grid.Column="1" Content="{Binding Loc.BrowseButton}" VerticalAlignment="Bottom" Click="BrowseExtraMods_Click" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+            </Grid>
+            </StackPanel>
+        </Grid>
+    </ScrollViewer>
+</Page>

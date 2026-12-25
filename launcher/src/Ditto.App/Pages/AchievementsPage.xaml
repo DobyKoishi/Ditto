@@ -1,0 +1,68 @@
+<Page
+    x:Class="Ditto.App.Pages.AchievementsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Visible" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
+        <Grid Padding="28,20,28,28" HorizontalAlignment="Stretch">
+            <StackPanel Spacing="18" MaxWidth="1240" HorizontalAlignment="Stretch">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="PageTitleText" Grid.Column="0" Style="{StaticResource DittoPageTitleStyle}" VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Button x:Name="SyncBtn" Style="{StaticResource DittoAccentButtonStyle}" Height="34" Padding="14,0" Click="Sync_Click" />
+                        <Button x:Name="ResetBtn" Height="34" Padding="14,0" VerticalContentAlignment="Center" Click="Reset_Click" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- Summary Progress Card -->
+                <Border x:Name="SummaryCard" Style="{StaticResource DittoCardStyle}">
+                    <StackPanel Spacing="12">
+                        <Grid ColumnSpacing="18">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="24" VerticalAlignment="Center">
+                                <StackPanel Spacing="2">
+                                    <TextBlock x:Name="UnlockedLabel" FontSize="11" Style="{StaticResource DittoSecondaryTextStyle}" />
+                                    <TextBlock x:Name="UnlockedValue" FontSize="22" FontWeight="SemiBold" />
+                                </StackPanel>
+                                <StackPanel Spacing="2">
+                                    <TextBlock x:Name="ScoreLabel" FontSize="11" Style="{StaticResource DittoSecondaryTextStyle}" />
+                                    <TextBlock x:Name="ScoreValue" FontSize="22" FontWeight="SemiBold" Foreground="{ThemeResource DittoAccentTextBrush}" />
+                                </StackPanel>
+                            </StackPanel>
+                            <TextBlock x:Name="SaveSyncStatusText" Grid.Column="1" FontSize="12" Style="{StaticResource DittoSecondaryTextStyle}" VerticalAlignment="Center" TextAlignment="Right" TextWrapping="Wrap" MaxWidth="420" />
+                        </Grid>
+
+                        <Grid x:Name="ProgressTrack" Height="8" CornerRadius="4" Background="{ThemeResource DittoBorderBrush}" HorizontalAlignment="Stretch" SizeChanged="ProgressTrack_SizeChanged">
+                            <Border x:Name="ProgressFill" Height="8" CornerRadius="4" HorizontalAlignment="Left" Background="{ThemeResource DittoAccentBrush}" Width="0" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- Filter & Search Bar -->
+                <Grid ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <Button x:Name="FilterAllBtn" Height="34" Padding="14,0" VerticalContentAlignment="Center" Tag="all" Click="Filter_Click" />
+                        <Button x:Name="FilterUnlockedBtn" Height="34" Padding="14,0" VerticalContentAlignment="Center" Tag="unlocked" Click="Filter_Click" />
+                        <Button x:Name="FilterLockedBtn" Height="34" Padding="14,0" VerticalContentAlignment="Center" Tag="locked" Click="Filter_Click" />
+                    </StackPanel>
+                    <TextBox x:Name="SearchBox" Grid.Column="1" Height="34" VerticalAlignment="Center" MaxWidth="340" HorizontalAlignment="Right" TextChanged="SearchBox_TextChanged" />
+                    <ToggleSwitch x:Name="ShowSecretsToggle" Grid.Column="2" VerticalAlignment="Center" OffContent="" OnContent="" Toggled="ShowSecrets_Toggled" MinWidth="0" />
+                </Grid>
+
+                <!-- Achievement Rows -->
+                <StackPanel x:Name="RowsPanel" Spacing="8" />
+            </StackPanel>
+        </Grid>
+    </ScrollViewer>
+</Page>

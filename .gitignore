@@ -1,0 +1,57 @@
+# Rust build outputs
+target/
+*.rlib
+*.rmeta
+*.profraw
+*.profdata
+*.pdb
+
+# .NET and WinUI build outputs
+launcher/**/bin/
+launcher/**/obj/
+bin/
+obj/
+out/
+artifacts/
+*.user
+*.suo
+*.cache
+.vs/
+.vscode/
+
+# Local user config and runtime state
+ditto-config.json
+ditto-window.json
+playtime.json
+mod-profiles.json
+*.ditto.bak
+*.bak
+*.log
+logs/
+game-dir.txt
+
+# Never commit game files, saves, caches, or SDK binaries
+game_scarlett_master.exe
+*.rpf
+*.pak
+*.pack
+render.pipelines
+/saves/
+/cache/
+/dstorage/
+/dlss/
+/streamline/
+/fsr/
+/xess/
+/dlssnr/
+/reshade/
+/D3D12/
+*.dll
+*.asi
+*.exe
+!launcher/tests/**/fixtures/*
+
+# OS files
+Thumbs.db
+Desktop.ini
+.DS_Store

@@ -1,0 +1,405 @@
+<UserControl
+    x:Class="Ditto.App.Controls.OobeOverlay"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:Ditto.App.Controls"
+    Visibility="Collapsed">
+    <Grid x:Name="OverlayRoot" Background="#141414" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+        <!-- Living full-bleed crimson fluid mesh (expands from rabbit center, stays permanently alive) -->
+        <Grid x:Name="FluidBloomHost" IsHitTestVisible="False" Opacity="0" RenderTransformOrigin="0.5,0.5">
+            <Grid.RenderTransform>
+                <ScaleTransform x:Name="FluidBloomScale" ScaleX="0.25" ScaleY="0.25" />
+            </Grid.RenderTransform>
+
+            <Rectangle x:Name="FluidBaseRect" Fill="#9E1622" />
+
+            <Canvas x:Name="FluidMeshCanvas" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+                <Ellipse x:Name="BlobDeep" Width="1200" Height="1200">
+                    <Ellipse.Fill>
+                        <RadialGradientBrush>
+                            <GradientStop Color="#CC400A10" Offset="0.0" />
+                            <GradientStop Color="#66400A10" Offset="0.48" />
+                            <GradientStop Color="#00400A10" Offset="1.0" />
+                        </RadialGradientBrush>
+                    </Ellipse.Fill>
+                </Ellipse>
+
+                <Ellipse x:Name="BlobCrimson" Width="1350" Height="1350">
+                    <Ellipse.Fill>
+                        <RadialGradientBrush>
+                            <GradientStop Color="#EEB81926" Offset="0.0" />
+                            <GradientStop Color="#99B81926" Offset="0.45" />
+                            <GradientStop Color="#00B81926" Offset="1.0" />
+                        </RadialGradientBrush>
+                    </Ellipse.Fill>
+                </Ellipse>
+
+                <Ellipse x:Name="BlobRuby" Width="1150" Height="1150">
+                    <Ellipse.Fill>
+                        <RadialGradientBrush>
+                            <GradientStop Color="#DDD92638" Offset="0.0" />
+                            <GradientStop Color="#77D92638" Offset="0.50" />
+                            <GradientStop Color="#00D92638" Offset="1.0" />
+                        </RadialGradientBrush>
+                    </Ellipse.Fill>
+                </Ellipse>
+
+                <Ellipse x:Name="BlobCoral" Width="1050" Height="1050">
+                    <Ellipse.Fill>
+                        <RadialGradientBrush>
+                            <GradientStop Color="#BBF04A56" Offset="0.0" />
+                            <GradientStop Color="#55F04A56" Offset="0.48" />
+                            <GradientStop Color="#00F04A56" Offset="1.0" />
+                        </RadialGradientBrush>
+                    </Ellipse.Fill>
+                </Ellipse>
+
+                <Ellipse x:Name="BlobRose" Width="900" Height="900">
+                    <Ellipse.Fill>
+                        <RadialGradientBrush>
+                            <GradientStop Color="#99FF9AA2" Offset="0.0" />
+                            <GradientStop Color="#33FF9AA2" Offset="0.45" />
+                            <GradientStop Color="#00FF9AA2" Offset="1.0" />
+                        </RadialGradientBrush>
+                    </Ellipse.Fill>
+                </Ellipse>
+            </Canvas>
+        </Grid>
+
+        <!-- Minimal top-right language switcher (only visible during welcome & setup) -->
+        <Button
+            x:Name="OobeLangToggleBtn"
+            Click="OobeLangToggleBtn_Click"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Top"
+            Margin="0,12,156,0"
+            Padding="12,5"
+            CornerRadius="6"
+            FontSize="12"
+            FontWeight="SemiBold"
+            Background="#28FFFFFF"
+            Foreground="#FFFFFF"
+            BorderBrush="#40FFFFFF"
+            BorderThickness="1"
+            Opacity="0"
+            IsHitTestVisible="False"
+            Canvas.ZIndex="20"
+            AutomationProperties.Name="Switch language" />
+
+        <!-- Stage 0 & 1: Centered running rabbit smoothly morphing to white outline mark on crimson fluid -->
+        <Grid x:Name="RabbitStage" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" IsHitTestVisible="False">
+            <controls:RunningRabbitLoader x:Name="RabbitLoader" HorizontalAlignment="Center" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+                <controls:RunningRabbitLoader.RenderTransform>
+                    <TransformGroup>
+                        <ScaleTransform x:Name="RabbitScale" ScaleX="1" ScaleY="1" />
+                        <TranslateTransform x:Name="RabbitLift" Y="0" />
+                    </TransformGroup>
+                </controls:RunningRabbitLoader.RenderTransform>
+            </controls:RunningRabbitLoader>
+        </Grid>
+
+        <!-- Stage 2: Bare Hero Welcome directly over the living crimson fluid -->
+        <Grid x:Name="HeroWelcomeStage" Visibility="Collapsed" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="28" Margin="0,-20,0,0">
+                <StackPanel x:Name="HeadlineWordsPanel" Orientation="Horizontal" Spacing="14" HorizontalAlignment="Center" />
+
+                <Button
+                    x:Name="HeroNextBtn"
+                    Width="62"
+                    Height="42"
+                    CornerRadius="10"
+                    HorizontalAlignment="Center"
+                    Background="#EBFFFFFF"
+                    BorderThickness="0"
+                    Opacity="0"
+                    VerticalContentAlignment="Center"
+                    HorizontalContentAlignment="Center"
+                    Click="HeroNextBtn_Click"
+                    RenderTransformOrigin="0.5,0.5"
+                    AutomationProperties.Name="Continue">
+                    <Button.RenderTransform>
+                        <TranslateTransform x:Name="HeroNextOffset" Y="8" />
+                    </Button.RenderTransform>
+                    <FontIcon Glyph="&#xE72A;" FontSize="17" Foreground="#C81E2B" />
+                </Button>
+            </StackPanel>
+        </Grid>
+
+        <!-- Stage 3: Cohesive crimson-glass setup views breathing over the living fluid -->
+        <Grid x:Name="SetupStage" Visibility="Collapsed" Background="#8A18060A" Opacity="0">
+            <Grid Padding="40,56,40,24" MaxWidth="940" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- Sub-view 0: Returning user detected -->
+                <Grid x:Name="ReturningView" Grid.Row="0" Visibility="Collapsed" VerticalAlignment="Center">
+                    <Border Background="#CC1B1013" BorderBrush="#38FFFFFF" BorderThickness="1" CornerRadius="14" Padding="36" MaxWidth="680" HorizontalAlignment="Center">
+                        <StackPanel Spacing="18" HorizontalAlignment="Stretch">
+                            <Image x:Name="ReturningIcon" Width="38" Height="38" Stretch="Uniform" HorizontalAlignment="Center" />
+                            <TextBlock
+                                x:Name="ReturningTitleText"
+                                FontSize="24"
+                                FontWeight="SemiBold"
+                                Foreground="#FFFFFF"
+                                TextAlignment="Center"
+                                TextWrapping="Wrap" />
+                            <TextBlock
+                                x:Name="ReturningBodyText"
+                                FontSize="13"
+                                Foreground="#E0D0D3"
+                                TextAlignment="Center"
+                                TextWrapping="Wrap" />
+
+                            <Border Background="#38FFFFFF" Height="1" Opacity="0.35" Margin="0,2" />
+
+                            <StackPanel x:Name="ReturningSummaryPanel" Spacing="6" />
+
+                            <StackPanel Spacing="10" Margin="0,6,0,0">
+                                <Button
+                                    x:Name="ReturningEnterBtn"
+                                    Style="{StaticResource DittoAccentButtonStyle}"
+                                    HorizontalAlignment="Stretch"
+                                    Height="42"
+                                    Click="ReturningEnter_Click" />
+                                <Button
+                                    x:Name="ReturningReconfigBtn"
+                                    HorizontalAlignment="Stretch"
+                                    Height="38"
+                                    Background="#22FFFFFF"
+                                    BorderBrush="#38FFFFFF"
+                                    Foreground="#FFFFFF"
+                                    Click="ReturningReconfig_Click" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- Sub-view A: Choose Path -->
+                <Grid x:Name="ChooseView" Grid.Row="0" VerticalAlignment="Center">
+                    <StackPanel Spacing="26">
+                        <TextBlock
+                            x:Name="WelcomeTitleText"
+                            FontSize="32"
+                            FontWeight="SemiBold"
+                            Foreground="#FFFFFF"
+                            HorizontalAlignment="Center" />
+
+                        <Grid ColumnSpacing="18" MaxWidth="820" HorizontalAlignment="Stretch">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <Button
+                                Grid.Column="0"
+                                Click="OpenImportView_Click"
+                                HorizontalAlignment="Stretch"
+                                VerticalAlignment="Stretch"
+                                HorizontalContentAlignment="Stretch"
+                                VerticalContentAlignment="Top"
+                                Padding="26"
+                                CornerRadius="14"
+                                Background="#CC1B1013"
+                                BorderBrush="#38FFFFFF"
+                                BorderThickness="1">
+                                <StackPanel Spacing="10">
+                                    <Grid>
+                                        <FontIcon Glyph="&#xE8B5;" FontSize="20" Foreground="#FF8F98" HorizontalAlignment="Left" />
+                                        <TextBlock x:Name="ImportDetectedText" FontSize="11" FontWeight="SemiBold" Foreground="#E6C7CB" HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="Collapsed" />
+                                    </Grid>
+                                    <TextBlock x:Name="ImportCardTitle" FontSize="18" FontWeight="SemiBold" Foreground="#FFFFFF" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="ImportCardBody" FontSize="13" Foreground="#DECED1" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Button>
+
+                            <Button
+                                Grid.Column="1"
+                                Click="OpenFreshView_Click"
+                                HorizontalAlignment="Stretch"
+                                VerticalAlignment="Stretch"
+                                HorizontalContentAlignment="Stretch"
+                                VerticalContentAlignment="Top"
+                                Padding="26"
+                                CornerRadius="14"
+                                Background="#CC1B1013"
+                                BorderBrush="#38FFFFFF"
+                                BorderThickness="1">
+                                <StackPanel Spacing="10">
+                                    <Grid>
+                                        <FontIcon Glyph="&#xE768;" FontSize="20" Foreground="#FFFFFF" HorizontalAlignment="Left" />
+                                        <TextBlock x:Name="FreshRecText" FontSize="11" FontWeight="SemiBold" Foreground="#FF8F98" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                    </Grid>
+                                    <TextBlock x:Name="FreshCardTitle" FontSize="18" FontWeight="SemiBold" Foreground="#FFFFFF" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="FreshCardBody" FontSize="13" Foreground="#DECED1" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Sub-view B: Import from VODKA / LMB -->
+                <Grid x:Name="ImportView" Grid.Row="0" Visibility="Collapsed" VerticalAlignment="Center">
+                    <Border Background="#CC1B1013" BorderBrush="#38FFFFFF" BorderThickness="1" CornerRadius="14" Padding="30" MaxWidth="760" HorizontalAlignment="Stretch">
+                        <StackPanel Spacing="16">
+                            <StackPanel Spacing="4">
+                                <TextBlock x:Name="ImportViewTitle" FontSize="22" FontWeight="SemiBold" Foreground="#FFFFFF" />
+                                <TextBlock x:Name="ImportStandaloneNoteText" FontSize="13" Foreground="#DECED1" TextWrapping="Wrap" />
+                            </StackPanel>
+
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="DetectedSourcesLabel" Grid.Column="0" FontSize="13" FontWeight="SemiBold" Foreground="#FFFFFF" VerticalAlignment="Center" />
+                                <Button x:Name="BrowseSourceBtn" Grid.Column="1" Click="BrowseSourceFolder_Click" Background="#22FFFFFF" BorderBrush="#38FFFFFF" Foreground="#FFFFFF" />
+                            </Grid>
+
+                            <StackPanel x:Name="SourcesListPanel" Spacing="8" />
+                            <TextBlock x:Name="NoSourcesText" FontSize="13" Foreground="#DECED1" Visibility="Collapsed" TextWrapping="Wrap" />
+
+                            <Border Height="1" Background="#38FFFFFF" Opacity="0.4" />
+
+                            <StackPanel Orientation="Horizontal" Spacing="20">
+                                <CheckBox x:Name="CopySettingsCheck" IsChecked="True" Foreground="#FFFFFF" />
+                                <CheckBox x:Name="CopySavesCheck" IsChecked="True" Foreground="#FFFFFF" />
+                                <CheckBox x:Name="CopyBindingsCheck" IsChecked="True" Foreground="#FFFFFF" />
+                            </StackPanel>
+
+                            <TextBlock x:Name="ImportErrorText" FontSize="12" Foreground="#FCA5A5" Visibility="Collapsed" TextWrapping="Wrap" />
+
+                            <Grid Margin="0,6,0,0">
+                                <Button x:Name="ImportBackBtn" Click="BackToChoose_Click" HorizontalAlignment="Left" Background="#22FFFFFF" BorderBrush="#38FFFFFF" Foreground="#FFFFFF" />
+                                <Button x:Name="DoImportBtn" Style="{StaticResource DittoAccentButtonStyle}" Click="DoImport_Click" HorizontalAlignment="Right" MinWidth="180" Height="40" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- Sub-view C: Start Fresh -->
+                <Grid x:Name="FreshView" Grid.Row="0" Visibility="Collapsed" VerticalAlignment="Center">
+                    <Border Background="#CC1B1013" BorderBrush="#38FFFFFF" BorderThickness="1" CornerRadius="14" Padding="30" MaxWidth="760" HorizontalAlignment="Stretch">
+                        <StackPanel Spacing="18">
+                            <TextBlock x:Name="FreshViewTitle" FontSize="22" FontWeight="SemiBold" Foreground="#FFFFFF" />
+
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="FreshGameDirBox" Grid.Column="0" />
+                                <Button x:Name="FreshBrowseGameBtn" Grid.Column="1" VerticalAlignment="Bottom" Click="BrowseFreshGameDir_Click" Background="#22FFFFFF" BorderBrush="#38FFFFFF" Foreground="#FFFFFF" />
+                            </Grid>
+
+                            <StackPanel Spacing="8">
+                                <TextBlock x:Name="FreshPresetLabel" FontSize="13" FontWeight="SemiBold" Foreground="#FFFFFF" />
+                                <Grid ColumnSpacing="10" RowSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+
+                                    <Button x:Name="FreshPresetS" Grid.Row="0" Grid.Column="0" Tag="series_s" MinHeight="74" Padding="14,10" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" Click="FreshPresetBtn_Click" Style="{StaticResource DittoPresetButtonStyle}">
+                                        <StackPanel Spacing="3" HorizontalAlignment="Stretch">
+                                            <TextBlock Text="Series S" FontWeight="SemiBold" FontSize="13" />
+                                            <TextBlock x:Name="FreshPresetSSub" FontSize="11" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Button>
+
+                                    <Button x:Name="FreshPresetX" Grid.Row="0" Grid.Column="1" Tag="series_x" MinHeight="74" Padding="14,10" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" Click="FreshPresetBtn_Click" Style="{StaticResource DittoPresetButtonStyle}">
+                                        <StackPanel Spacing="3" HorizontalAlignment="Stretch">
+                                            <TextBlock Text="Series X" FontWeight="SemiBold" FontSize="13" />
+                                            <TextBlock x:Name="FreshPresetXSub" FontSize="11" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Button>
+
+                                    <Button x:Name="FreshPresetAdv" Grid.Row="1" Grid.Column="0" Tag="series_x_advanced" MinHeight="74" Padding="14,10" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" Click="FreshPresetBtn_Click" Style="{StaticResource DittoPresetButtonStyle}">
+                                        <StackPanel Spacing="3" HorizontalAlignment="Stretch">
+                                            <TextBlock Text="Series X Advanced" FontWeight="SemiBold" FontSize="13" />
+                                            <TextBlock x:Name="FreshPresetAdvSub" FontSize="11" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Button>
+
+                                    <Button x:Name="FreshPresetPro" Grid.Row="1" Grid.Column="1" Tag="ps5_pro" MinHeight="74" Padding="14,10" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" Click="FreshPresetBtn_Click" Style="{StaticResource DittoPresetButtonStyle}">
+                                        <StackPanel Spacing="3" HorizontalAlignment="Stretch">
+                                            <TextBlock Text="PS5 Pro" FontWeight="SemiBold" FontSize="13" />
+                                            <TextBlock x:Name="FreshPresetProSub" FontSize="11" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Button>
+                                </Grid>
+                            </StackPanel>
+
+                            <Grid Margin="0,6,0,0">
+                                <Button x:Name="FreshBackBtn" Click="BackToChoose_Click" HorizontalAlignment="Left" Background="#22FFFFFF" BorderBrush="#38FFFFFF" Foreground="#FFFFFF" />
+                                <Button x:Name="DoFreshBtn" Style="{StaticResource DittoAccentButtonStyle}" Click="DoFresh_Click" HorizontalAlignment="Right" MinWidth="160" Height="40" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- Sub-view D: Pipeline & Shader Compile Prompt (skipped automatically when cache exists) -->
+                <Grid x:Name="CompilePromptView" Grid.Row="0" Visibility="Collapsed" VerticalAlignment="Center">
+                    <Border Background="#CC1B1013" BorderBrush="#38FFFFFF" BorderThickness="1" CornerRadius="14" Padding="32" MaxWidth="560" HorizontalAlignment="Center">
+                        <StackPanel Spacing="16" HorizontalAlignment="Stretch">
+                            <FontIcon Glyph="&#xE945;" FontSize="26" Foreground="#FF8F98" HorizontalAlignment="Center" />
+
+                            <TextBlock
+                                x:Name="CompileTitleText"
+                                FontSize="24"
+                                FontWeight="SemiBold"
+                                Foreground="#FFFFFF"
+                                TextAlignment="Center"
+                                HorizontalAlignment="Center" />
+
+                            <TextBlock
+                                x:Name="CompileSummaryText"
+                                FontSize="13"
+                                FontWeight="SemiBold"
+                                Foreground="#FF8F98"
+                                TextAlignment="Center"
+                                TextWrapping="Wrap" />
+
+                            <TextBlock
+                                x:Name="CompileBodyText"
+                                FontSize="13"
+                                Foreground="#DECED1"
+                                TextAlignment="Center"
+                                TextWrapping="Wrap" />
+
+                            <StackPanel Spacing="10" Margin="0,6,0,0">
+                                <Button
+                                    x:Name="CompileNowBtn"
+                                    Style="{StaticResource DittoAccentButtonStyle}"
+                                    HorizontalAlignment="Stretch"
+                                    Height="42"
+                                    Click="CompileNow_Click" />
+                                <Button
+                                    x:Name="CompileLaterBtn"
+                                    HorizontalAlignment="Stretch"
+                                    Height="38"
+                                    Background="#22FFFFFF"
+                                    BorderBrush="#38FFFFFF"
+                                    Foreground="#FFFFFF"
+                                    Click="CompileLater_Click" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- Bottom-center brand & hardware footer (Item 3) -->
+                <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Bottom" Opacity="0.82" Margin="0,12,0,4">
+                    <Image x:Name="SetupIcon" Width="16" Height="16" Stretch="Uniform" VerticalAlignment="Center" />
+                    <TextBlock Text="Ditto" FontSize="12" FontWeight="SemiBold" Foreground="#F5F5F5" VerticalAlignment="Center" />
+                    <TextBlock Text="·" FontSize="12" Foreground="#B8B8B8" VerticalAlignment="Center" />
+                    <TextBlock x:Name="HardwarePillText" FontSize="12" Foreground="#DECED1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+            </Grid>
+        </Grid>
+    </Grid>
+</UserControl>

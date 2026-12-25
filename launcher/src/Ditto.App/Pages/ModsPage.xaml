@@ -1,0 +1,77 @@
+<Page
+    x:Class="Ditto.App.Pages.ModsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Visible" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
+        <Grid Padding="28,20,28,28" HorizontalAlignment="Stretch">
+            <Grid MaxWidth="1240" HorizontalAlignment="Stretch" VerticalAlignment="Top" RowSpacing="18">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <TextBlock Grid.Row="0" Text="{Binding Loc.ModsTitle}" Style="{StaticResource DittoPageTitleStyle}" />
+
+            <Grid Grid.Row="1" ColumnSpacing="16" HorizontalAlignment="Stretch">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <Border x:Name="ModsOptionsCard" Grid.Column="0" Style="{StaticResource DittoCardStyle}" BorderThickness="1" VerticalAlignment="Stretch">
+                    <StackPanel Spacing="14">
+                        <ToggleSwitch x:Name="DisableNativeToggle" Header="{Binding Loc.ModsDisableNative}" Toggled="DisableNativeToggle_Toggled" />
+                        <Border x:Name="ReShadeRow" CornerRadius="6" Padding="8,2" Margin="-8,0,-8,0" BorderThickness="1" BorderBrush="Transparent">
+                            <ToggleSwitch x:Name="EnableReShadeToggle" Header="ReShade" Toggled="EnableReShadeToggle_Toggled" />
+                        </Border>
+
+                        <Border Height="1" Background="{ThemeResource DittoBorderBrush}" />
+
+                        <StackPanel Spacing="8">
+                            <TextBlock Text="{Binding Loc.ModsProfileLabel}" FontSize="13" FontWeight="SemiBold" />
+                            <ComboBox x:Name="ModProfileCombo" HorizontalAlignment="Stretch" SelectionChanged="ModProfileCombo_SelectionChanged" />
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="NewModProfileBox" Grid.Column="0" PlaceholderText="{Binding Loc.ModsNewProfilePlaceholder}" />
+                                <Button Grid.Column="1" Content="{Binding Loc.CreateButton}" Click="CreateProfile_Click" />
+                                <Button Grid.Column="2" Content="{Binding Loc.DeleteButton}" Click="DeleteProfile_Click" />
+                            </Grid>
+                        </StackPanel>
+
+                        <Border Height="1" Background="{ThemeResource DittoBorderBrush}" />
+
+                        <StackPanel Spacing="8">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button Content="{Binding Loc.OpenFolderButton}" Click="OpenModsFolder_Click" />
+                                <Button Content="{Binding Loc.RefreshButton}" Click="RefreshMods_Click" />
+                            </StackPanel>
+                            <TextBlock Text="{Binding ActiveModsPath}" FontSize="12" Foreground="{ThemeResource DittoTextSecondaryBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <Grid Grid.Column="1" RowSpacing="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <InfoBar x:Name="ModsErrorBar" Grid.Row="0" Severity="Error" IsClosable="False" IsOpen="False" Title="{Binding Loc.ModsErrorTitle}" />
+
+                    <Border x:Name="ModsEmptyCard" Grid.Row="1" Style="{StaticResource DittoCardStyle}" Visibility="Collapsed" VerticalAlignment="Stretch">
+                        <StackPanel Spacing="8" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="360">
+                            <TextBlock Text="{Binding Loc.ModsEmptyTitle}" Style="{StaticResource DittoSectionHeaderStyle}" HorizontalAlignment="Center" TextAlignment="Center" />
+                            <TextBlock Text="{Binding Loc.ModsEmptyBody}" Style="{StaticResource DittoSubtitleStyle}" TextWrapping="Wrap" HorizontalAlignment="Center" TextAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+
+                    <StackPanel x:Name="ModsListPanel" Grid.Row="1" Spacing="8" />
+                </Grid>
+            </Grid>
+            </Grid>
+        </Grid>
+    </ScrollViewer>
+</Page>

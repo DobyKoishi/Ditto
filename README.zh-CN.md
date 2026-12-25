@@ -1,0 +1,164 @@
+<p align="center">
+  <img src="launcher/src/Ditto.App/Assets/DittoIcon.png" alt="Ditto" width="112" height="112" />
+</p>
+
+<h1 align="center">Ditto</h1>
+
+<p align="center">
+  面向 Windows x64 的 Xbox Series 兼容层，自带原生 WinUI 3 桌面界面。
+  <br />
+  <strong>v0.5.0</strong> · Windows 10/11 x64 · GPL-3.0-or-later · <a href="README.md">English</a>
+</p>
+
+<p align="center">
+  <img src="docs/images/home-dark.png" alt="Ditto 主页界面" width="900" />
+</p>
+
+---
+
+Ditto 用于在 Windows 10/11 x64 上原生运行受支持的 Xbox Series 游戏文件（`1.0.2.1`）。它在 Hustler / larp 兼容层基础上整合了 DLSS 光线重建、原始反射优化、拍照模式截图保存、离线成就系统以及帧时间调优补丁，并配备中英文双语 WinUI 3 桌面界面，直接打开 `Ditto.exe` 即可管理与启动。
+
+> **免责声明：** 本仓库及 Release 发布包**不包含**游戏本体文件、资源、存档、着色器缓存或专有 SDK 动态库（DLSS、Streamline、FSR、XeSS、ReShade）。请自行准备合法的游戏副本及所需的可选运行库。
+
+## 界面与实机截图
+
+### 桌面界面（深色 / 浅色）
+
+| 画质设置（深色） | 画质设置（浅色） |
+| :---: | :---: |
+| ![画质设置 深色](docs/images/graphics-dark.png) | ![画质设置 浅色](docs/images/graphics-light.png) |
+
+| 首次运行欢迎页 | 初始化与硬件检测 |
+| :---: | :---: |
+| ![OOBE 欢迎页](docs/images/oobe-welcome.png) | ![OOBE 设置页](docs/images/oobe-setup.png) |
+
+### 实机渲染（2560x1440，DLSS 质量档，光线重建 + 原始反射）
+
+| 车身与玻璃反射 | 白天实机画面 |
+| :---: | :---: |
+| ![实机反射效果](docs/images/ingame-reflections.jpg) | ![白天实机画面](docs/images/ingame-gameplay.jpg) |
+
+## 实测跑分（纯原生帧率，关闭帧生成）
+
+测试平台：Windows 11 x64 · **AMD Ryzen 5 5600X** · **16 GB RAM** · **NVIDIA GeForce RTX 4070 SUPER (12 GB)** · 驱动 **621.47**。
+
+统一测试条件：
+- 使用同一份存档（`SARC0015/v1316`）的独立临时副本，互不影响
+- `2560x1440` 无边框窗口、HDR 开启、`DLSS Quality`（内部 `1712x960`）、`CAS 0.2`、**关闭帧生成（纯原生渲染帧率）**
+- 开启 `Ray Reconstruction`、`Raw Reflections`、`Full Reflections`、`Texture Detail: Full`
+- 对齐阴影/GI/反射档位（太阳/局部/光追阴影 `low`，柔化 `medium`，GI/光照/水面/时间循环 `high`，反射 `ultra`）
+
+| 版本 / 场景 | Draws/frame | 原生 FPS | 中位帧时间 | p95 / p99 | VRAM（已用 / 预算） | 备注 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| **Ditto v0.5.0 PGO（`testspot`）** | 5,248 | **44.7 - 46.1** | **21.4 - 21.6 ms** | 24.8-27.5 / 29.5-32.5 ms | 10,100-10,110 / 10,528 MB | 定点机位，帧时间平稳，0 崩溃 |
+| **Ditto v0.5.0 PGO（`LARP_RR_RAW_NO_SSR=0`）** | 4,594 - 4,689 | **40.7 - 42.5** | **23.3 - 24.7 ms** | 29.2-31.8 / 31.4-34.6 ms | 9,058-9,093 / 10,396-10,421 MB | 与 LMB 0.8.1 同 draw 负载下 **+7.0~8.1 fps** |
+| **Ditto v0.5.0 PGO（默认 `NO_SSR=1`）** | 5,262 - 5,356 | **35.2 - 37.0** | **26.8 - 28.6 ms** | 30.1-33.0 / 31.4-45.5 ms | - | Beer RR 下抑制 SSR 叠影；draw 多约 650 仍快于 LMB |
+| **LMB 0.8.1** | 4,621 - 4,683 | **33.7 - 34.4** | **28.9 - 29.6 ms** | 31.9-33.0 / 33.2-38.0 ms | 8,159-8,517 / 10,035-10,096 MB | 启动预热 8,932 条管线并进图后的稳态成绩 |
+| **VODKA 0.9.2** | - | 未测得 | - | - | - | 自动测试超时前仍在菜单预热 `30,836 -> 27,538` 条管线（约 40/s） |
+
+> **关于可移植 AVX2 + PGO：** 使用 PGO 档案配合可移植 `+avx2,+fma,+bmi1,+bmi2` 指令集编译 `hustler_game.dll`，相比未开 PGO 的版本可提升约 **4 到 5 fps**，同时避免 `target-cpu=native` 导致的跨 CPU 不兼容问题。
+
+## 下载与快速上手
+
+1. 前往 [Releases](https://github.com/DobyKoishi/Ditto/releases/latest) 下载 **`Ditto-v0.5.0-win-x64.zip`**（可配合 `SHA256SUMS.txt` 校验完整性）。
+2. 解压到非 `Program Files` 目录（例如 `D:\Ditto\`）。
+3. 确保已安装 [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0)（Windows App Runtime 已随包自带）。
+4. 打开 `Ditto.exe`：
+   - 首次启动会自动扫描附近的游戏目录（`game_scarlett_master.exe`）、运行核心（`hustler.exe` / `ditto-core.exe`）及已有 **Ditto**、**VODKA** 或 **LMB** 安装。
+   - 选择从 VODKA / LMB 导入时，Ditto 会将配置、存档与键位**复制**到自己的目录中，不改动原文件夹。
+   - 若你已有 `hustler-by-cointoss\bin\`，可将发布包 `core\` 中的 **`hustler_game.dll`**（可移植 AVX2 + PGO、已剥离本地调试路径）替换进去（建议先备份原文件）。
+5. 在 **主页** 选择画质预设，首次游玩（或更新驱动后）点击 **编译管线**，然后点击 **启动游戏**。
+
+游戏内快捷键：
+- **F9**：性能监控面板
+- **F10**：游戏内设置菜单（与启动器统一配色风格）
+
+## v0.5.0 更新亮点
+
+- **面向所有玩家的画质预设**：四个预设仅调整渲染质量项，**不再覆盖**玩家的分辨率、显示模式、HDR、帧率上限、超分方式、DLSS 预设或帧生成选择。
+- **拍照模式 PNG 保存与相册**：挂钩 `XAppCaptureTakeScreenshot`（`0x55D_E988`），按 VODKA 同命名规则将截图保存到 `<data>/screenshots/`；新增 **相册** 页面，支持缩略图网格、灯箱浏览、复制图片、定位文件、删除确认以及一键从 VODKA / LMB 导入。
+- **离线成就与存档同步**：内置 55 项完整成就目录（1000 G）、读档 60 秒静默导入窗口、原子落盘与游戏内解锁提示；新增 **成就** 页面支持筛选、搜索、隐藏成就防剧透开关、同步与备份重置。
+- **流体 OOBE 与老用户检测**：奔跑红兔平滑缓动过渡为白色轮廓并展开流体背景，硬件摘要移至底部居中；检测到已有配置时显示“检测到你之前已配置过 Ditto”，检测到已编译缓存自动跳过编译提示。
+- **性能与硬件识别修复**：恢复可移植 AVX2 + PGO 构建，门控 `bilateral3` 中多余的天空纹理读取，并修复 16 GB 物理内存（可用 15.7-15.9 GB）被误判为 `Series S` 的问题。
+- **界面打磨与轻动效**：恢复 WinUI 3 标准左侧导航指示条，修复按钮对齐与截断，提亮深色模式猩红文字 `#FF858E` 保证对比度，加入遵循系统设置的轻量过渡动画，并消除幻影 `Ctrl+K` 提示。
+
+## 画质预设
+
+| 预设 | 目标配置 | 纹理细节 | 光线重建 (RR) | 反射 | 阴影 | 适用场景 |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Series S** | `series-s` | `1 level down` | 关闭 | Medium | Low | 8 GB 显卡或追求更低显存占用 |
+| **Series X** | `series-x` | Full | 开启（`default`） | High | Medium | 开启光线重建的均衡主机画质 |
+| **Series X Advanced** | `series-x` | Full | 开启（`bilateral3`） | Ultra + Raw + Full | 太阳/局部/光追 Low，柔化 Medium | 高清晰度反射与较轻阴影负担 |
+| **PS5 Pro** | `series-x` | Full | 开启（`default`） | Ultra + Raw + Full | 太阳/局部/柔化 High，光追局部 Ultra | 更高的阴影、体积雾、人物与载具细节（关闭 VRS） |
+
+## 可选运行库目录
+
+将你需要的第三方动态库放到 `hustler.exe` / `ditto-core.exe` 同级的对应子目录中即可：
+
+| 目录 | 所需文件 | 对应功能 |
+| --- | --- | --- |
+| `dlss\` | `nvngx_dlss.dll`、`nvngx_dlssd.dll` | DLSS 超分辨率与光线重建 |
+| `dlssnr\` | `nvngx_dlssnr.dll` | DLSS 5 神经渲染（实验性） |
+| `streamline\` | `sl.interposer.dll` 与 Streamline 插件 | DLSS 帧生成与 NVIDIA Reflex |
+| `fsr\` | `amd_fidelityfx_loader_dx12.dll` + `amd_fidelityfx_upscaler_dx12.dll`（或 `amd_fidelityfx_dx12.dll`） | AMD FSR 超分辨率 |
+| `xess\` | `libxess_fg.dll`、`libxell.dll` | Intel XeSS 帧生成 |
+| `reshade\` | `ReShade64.dll`（或置于可执行文件旁的 `dxgi.dll`） | ReShade 后处理 |
+| `mods\` | `.asi`、`.dll`（及可选 `ViceHook.dll`） | 原生模组（默认开启） |
+
+## 核心特性概览
+
+- **超分辨率与神经渲染**：NVIDIA DLSS SR（预设 A 至 O）、AMD FSR、实验性 DLSS 5 神经渲染、CAS/RCAS 锐化。
+- **光追与反射**：DLSS 光线重建（580+ 驱动自动 Preset F 配合 `bilateral3` 命中距离滤波）、`raw_reflections`、`full_reflections`、`rt_reflections` 实时调校。
+- **帧生成**：NVIDIA Streamline（2x 至 4x）与 Intel XeSS 帧生成，配合 NVIDIA Reflex 与无 HUD 场景分离。
+- **关闭 ReBAR 回退**：不可用 `GPUUploadHeapSupported` 时自动回退至 `D3D12_HEAP_TYPE_CUSTOM`（经 PCIe 较慢，建议在 BIOS 开启 ReBAR）。
+- **超宽屏、16:10、HDR10 与过场黑边**：多比例自动 UI 缩放、原生 BT.2020 PQ HDR10 以及实时 `cutscene_bars` 开关。
+- **手柄与音频**：`bindings.ini` 改键、DualSense 自适应扳机、灯条、触控板、手柄扬声器（USB 与蓝牙 Opus）及蓝牙 3 kHz 触觉反馈。
+- **模组与 ReShade**：默认加载 `.asi`/`.dll` 原生模组并支持提前加载 ReShade（`LARP_RESHADE=0` 可关闭）。
+- **CPU 与内存优化**：AVX2/AVX-512 软件遮挡剔除（`LARP_OCCLUSION_OPT=1`）、按内存动态调整管线保留上限（8 GB `2048` 条，16 GB `3584` 条，32/64 GB 继续提升）及 DirectStorage 调度补丁。
+
+## 便携模式与数据安全
+
+- 界面配置（`ditto-config.json`、`ditto-window.json`、`playtime.json`、`mod-profiles.json`）默认位于 `%APPDATA%\Ditto`。在 `Ditto.exe` 同级创建空的 `ditto-portable.txt` 即可启用便携模式。
+- 首次修改已有 `settings.ini` 前，Ditto 会自动保存 `settings.ini.ditto.bak` 备份。
+
+## 致谢与参考项目
+
+Ditto 在开发与调优过程中使用了或参考了以下开源项目与社区贡献，在此致谢：
+
+- [Hustler by CoinToss](https://github.com/codyrainy-bit/hustler-by-cointoss)（Hustler d137 基础运行核心与工程结构）
+- [VODKA](https://github.com/skuza-oss/vodka)（[镜像](https://git.gtahub.st/skuza/vodka)）（Raw/Full 反射思路、拍照模式命名规范、PS5 Pro 预设参考、启动器交互与显存估算）
+- [larp-more-better (LMB)](https://github.com/larp-more-better/larp-more-better)（`rtultra` 实时光追反射调校、离线成就格式与预设参考）
+- [Darner](https://git.gtahub.st/TrustNo1/Darner)（`mouselook`、`menumouse`、`mnk`、`vi_patch`、提示字体挂钩、BCPack 一致性测试、PGO 辅助、`cvv`、`shapes`、`cutscene_bars`、`fsr`、`speaker` 与蓝牙触觉参考）
+- [dualsense-ps5-parity](https://github.com/Chris346logo/dualsense-ps5-parity)（Chris346logo，DualSense 扬声器混音组方案）
+- [jaxe](https://github.com/MrEikka/jaxe)（MrEikka，Intel XeSS 帧生成交换链实现）
+- [VI-Patch](https://github.com/ZiZc3/VI-Patch)（ZiZc3，屏幕边缘补丁）
+- [Larp-Universal-Rain-Fix](https://github.com/KetcappDev/Larp-Universal-Rain-Fix)（MIT，雨天修复参考）
+- [larp-weather-fix](https://github.com/sov87/larp-weather-fix)（天气修复参考）
+- [MFG-Unlocker](https://github.com/dashdogy/MFG-Unlocker)（RTX 20/30/40 帧生成支持参考）
+- [VI-Ultrawide](https://github.com/outcome/VI-Ultrawide)（超宽屏比例与 HUD 布局参考）
+
+## 从源码构建
+
+### 核心运行时（Rust）
+
+需要 Rust 1.98.1（由 `rust-toolchain.toml` 指定）与 Visual Studio C++ 构建工具。
+
+```powershell
+cargo check --locked -p hustler-game
+cargo build --release --locked -p hustler-game
+```
+
+可移植 AVX2 构建可传入 `-Ctarget-feature=+avx2,+fma,+bmi1,+bmi2`。
+
+### 桌面界面（.NET 8 / WinUI 3）
+
+需要 Windows 10（19041 及以上）或 Windows 11 x64 与 .NET 8 SDK，无需安装 Visual Studio。
+
+```powershell
+dotnet test launcher\tests\Ditto.Core.Tests\Ditto.Core.Tests.csproj -c Release -p:Platform=x64
+dotnet publish launcher\src\Ditto.App\Ditto.App.csproj -c Release -p:Platform=x64 -r win-x64 --self-contained false
+```
+
+## 许可证
+
+GPL-3.0-or-later，详见 [LICENSE](LICENSE)。

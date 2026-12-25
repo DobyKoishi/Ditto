@@ -1,0 +1,74 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows10.0.22621.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
+    <RootNamespace>Ditto.App</RootNamespace>
+    <AssemblyName>Ditto</AssemblyName>
+    <Version>0.5.0</Version>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\Ditto.ico</ApplicationIcon>
+    <Platforms>x64</Platforms>
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <EnableMsixTooling>false</EnableMsixTooling>
+    <EnableCoreMrtTooling>false</EnableCoreMrtTooling>
+    <AppxGeneratePriEnabled>false</AppxGeneratePriEnabled>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>12</LangVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Ditto.Core\Ditto.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.6.250108002" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.22621.756" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="Assets\Ditto.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\DittoIcon.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\DittoIcon-64.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\DittoIcon-Title.png" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <Target Name="GenerateDittoResourcesPri" AfterTargets="Build">
+    <PropertyGroup>
+      <_MakePriExe Condition="Exists('$(NuGetPackageRoot)microsoft.windows.sdk.buildtools\10.0.22621.756\bin\10.0.22621.0\x64\makepri.exe')">$(NuGetPackageRoot)microsoft.windows.sdk.buildtools\10.0.22621.756\bin\10.0.22621.0\x64\makepri.exe</_MakePriExe>
+      <_MakePriExe Condition="'$(_MakePriExe)' == '' and Exists('C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\makepri.exe')">C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\makepri.exe</_MakePriExe>
+      <_PriStageDir>$(MSBuildProjectDirectory)\$(IntermediateOutputPath)pri_stage</_PriStageDir>
+      <_PriConfigPath>$(MSBuildProjectDirectory)\$(IntermediateOutputPath)priconfig.xml</_PriConfigPath>
+    </PropertyGroup>
+    <RemoveDir Directories="$(_PriStageDir)" Condition="Exists('$(_PriStageDir)')" />
+    <MakeDir Directories="$(_PriStageDir);$(_PriStageDir)\Pages;$(_PriStageDir)\Controls;$(_PriStageDir)\Assets" />
+    <ItemGroup>
+      <_PriRootXbf Include="$(OutDir)*.xbf" />
+      <_PriPageXbf Include="$(OutDir)Pages\*.xbf" />
+      <_PriControlXbf Include="$(OutDir)Controls\*.xbf" />
+      <_PriAssets Include="$(OutDir)Assets\*" />
+      <_PriDepFiles Include="$(OutDir)Microsoft.UI.pri" Condition="Exists('$(OutDir)Microsoft.UI.pri')" />
+      <_PriDepFiles Include="$(OutDir)Microsoft.UI.Xaml.Controls.pri" Condition="Exists('$(OutDir)Microsoft.UI.Xaml.Controls.pri')" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_PriRootXbf)" DestinationFolder="$(_PriStageDir)" />
+    <Copy SourceFiles="@(_PriPageXbf)" DestinationFolder="$(_PriStageDir)\Pages" />
+    <Copy SourceFiles="@(_PriControlXbf)" DestinationFolder="$(_PriStageDir)\Controls" />
+    <Copy SourceFiles="@(_PriAssets)" DestinationFolder="$(_PriStageDir)\Assets" />
+    <Copy SourceFiles="@(_PriDepFiles)" DestinationFolder="$(_PriStageDir)" />
+    <Exec Command="&quot;$(_MakePriExe)&quot; createconfig /cf &quot;$(_PriConfigPath)&quot; /dq en-US /o" Condition="'$(_MakePriExe)' != ''" />
+    <Exec Command="&quot;$(_MakePriExe)&quot; new /pr &quot;$(_PriStageDir)&quot; /cf &quot;$(_PriConfigPath)&quot; /in &quot;Ditto.App&quot; /of &quot;$(OutDir)resources.pri&quot; /o" Condition="'$(_MakePriExe)' != ''" />
+  </Target>
+
+  <Target Name="CopyDittoResourcesPriToPublish" AfterTargets="Publish">
+    <ItemGroup>
+      <_PubPri Include="$(OutDir)resources.pri" Condition="Exists('$(OutDir)resources.pri')" />
+      <_PubXbf Include="$(OutDir)**\*.xbf" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_PubPri)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_PubXbf)" DestinationFiles="@(_PubXbf->'$(PublishDir)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

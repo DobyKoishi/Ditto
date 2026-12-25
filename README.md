@@ -1,0 +1,164 @@
+<p align="center">
+  <img src="launcher/src/Ditto.App/Assets/DittoIcon.png" alt="Ditto" width="112" height="112" />
+</p>
+
+<h1 align="center">Ditto</h1>
+
+<p align="center">
+  A tuned Windows x64 Xbox Series compatibility layer with a native WinUI 3 desktop interface.
+  <br />
+  <strong>v0.5.0</strong> · Windows 10/11 x64 · GPL-3.0-or-later · <a href="README.zh-CN.md">简体中文</a>
+</p>
+
+<p align="center">
+  <img src="docs/images/home-dark.png" alt="Ditto Home Dashboard" width="900" />
+</p>
+
+---
+
+Ditto runs supported Xbox Series game files (build `1.0.2.1`) natively on Windows 10/11 x64. It pairs a tuned Hustler / larp runtime focused on DLSS Ray Reconstruction, clean raw reflections, Photo Mode screenshots, offline achievements, and frame-time stability with a bilingual WinUI 3 desktop interface that opens directly from `Ditto.exe`.
+
+> **Legal notice:** This repository and its releases do **not** include game files, game assets, saves, shader caches, or proprietary SDK binaries (DLSS, Streamline, FSR, XeSS, ReShade). Supply your own copy of the title and optional third-party runtimes.
+
+## Screenshots
+
+### Desktop interface (Dark & Light)
+
+| Graphics (Dark) | Graphics (Light) |
+| :---: | :---: |
+| ![Graphics Dark](docs/images/graphics-dark.png) | ![Graphics Light](docs/images/graphics-light.png) |
+
+| First-run Welcome | Setup & Hardware Detection |
+| :---: | :---: |
+| ![OOBE Welcome](docs/images/oobe-welcome.png) | ![OOBE Setup](docs/images/oobe-setup.png) |
+
+### In-game rendering (2560x1440, DLSS Quality, Ray Reconstruction + Raw Reflections)
+
+| Reflections showcase | Daylight gameplay |
+| :---: | :---: |
+| ![In-game reflections](docs/images/ingame-reflections.jpg) | ![In-game daylight gameplay](docs/images/ingame-gameplay.jpg) |
+
+## Benchmarks (Native FPS, Frame Generation OFF)
+
+Measured on Windows 11 x64 with **AMD Ryzen 5 5600X**, **16 GB RAM**, **NVIDIA GeForce RTX 4070 SUPER (12 GB)**, Driver **621.47**.
+
+Common matched settings across all runs:
+- Isolated copy of the same save slot (`SARC0015/v1316`)
+- `2560x1440` borderless, HDR on, `DLSS Quality` (internal `1712x960`), `CAS 0.2`, **Frame Generation OFF** (pure native rendered FPS)
+- `Ray Reconstruction` ON, `Raw Reflections` ON, `Full Reflections` ON, `Texture Detail: Full`
+- Matched shadows/GI/reflection quality tiers (`low` sun/local/RT shadows, `medium` soft shadows, `high` GI/lighting/water/timecycle, `ultra` reflections)
+
+| Build / Scenario | Draws/frame | Native FPS | Median Frame Time | p95 / p99 | VRAM (Used / Budget) | Notes |
+| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| **Ditto v0.5.0 PGO (`testspot`)** | 5,248 | **44.7 to 46.1** | **21.4 to 21.6 ms** | 24.8-27.5 / 29.5-32.5 ms | 10,100-10,110 / 10,528 MB | Fixed `testspot` camera, flat pacing, 0 panics |
+| **Ditto v0.5.0 PGO (`LARP_RR_RAW_NO_SSR=0`)** | 4,594 - 4,689 | **40.7 to 42.5** | **23.3 to 24.7 ms** | 29.2-31.8 / 31.4-34.6 ms | 9,058-9,093 / 10,396-10,421 MB | Same draw load as LMB 0.8.1 (**+7.0 to +8.1 fps**) |
+| **Ditto v0.5.0 PGO (default `NO_SSR=1`)** | 5,262 - 5,356 | **35.2 to 37.0** | **26.8 to 28.6 ms** | 30.1-33.0 / 31.4-45.5 ms | - | Suppresses SSR ghosting under Beer RR; still ahead of LMB with ~650 more draws/frame |
+| **LMB 0.8.1** | 4,621 - 4,683 | **33.7 to 34.4** | **28.9 to 29.6 ms** | 31.9-33.0 / 33.2-38.0 ms | 8,159-8,517 / 10,035-10,096 MB | Steady-state after warming 8,932 startup pipelines |
+| **VODKA 0.9.2** | - | Not measured | - | - | - | Headless run remained on menu prewarming `30,836 -> 27,538` pipelines (~40/s) before timeout |
+
+> **Why portable AVX2 + PGO matters:** Building `hustler_game.dll` with PGO and portable `+avx2,+fma,+bmi1,+bmi2` flags recovered roughly **+4 to +5 fps** compared to non-PGO release builds while staying compatible across modern x86-64 CPUs (no `target-cpu=native`).
+
+## Download & Quick Start
+
+1. Download **`Ditto-v0.5.0-win-x64.zip`** from the [Releases](https://github.com/DobyKoishi/Ditto/releases/latest) page (verify with `SHA256SUMS.txt` if desired).
+2. Extract to a folder outside `Program Files` (for example `D:\Ditto\`).
+3. Ensure the [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0) is installed. Windows App Runtime is already bundled with the app.
+4. Open `Ditto.exe`:
+   - On first launch, the setup flow automatically detects nearby game folders (`game_scarlett_master.exe`), runtime binaries (`hustler.exe` or `ditto-core.exe`), and existing **Ditto**, **VODKA**, or **LMB** installs.
+   - If you import from VODKA or LMB, Ditto copies settings, saves, and bindings into its own folder without modifying your original setup.
+   - If you already have `hustler-by-cointoss\bin\`, you can drop the included portable AVX2 PGO **`hustler_game.dll`** (inside `core\`) in place of your existing copy (back up the original first).
+5. Pick a graphics preset on **Home**, click **Compile pipelines** once (or after GPU driver updates), and click **Play**.
+
+While playing:
+- **F9**: performance overlay
+- **F10**: in-game settings menu (themed to match Ditto)
+
+## What's New in v0.5.0
+
+- **Public-ready graphics presets**: All four presets only update rendering quality settings and **never overwrite** your output resolution, display mode, HDR, frame-rate cap, upscaler, DLSS preset, or Frame Generation choice.
+- **Photo Mode PNG screenshots + Gallery**: Hooks `XAppCaptureTakeScreenshot` (`0x55D_E988`) to save full-resolution PNGs under `<data>/screenshots/` (VODKA-compatible naming), viewable in the new **Gallery** tab with lightbox preview, copy, Explorer shortcut, delete confirmation, and VODKA/LMB photo import.
+- **Offline Achievements + save sync**: Full 55-entry catalog (1000 G), quiet 60-second import window on save load, atomic JSON/text storage, in-game unlock toast, and the new **Achievements** tab with All/Unlocked/Locked filters, search, spoiler toggle, and backup + reset.
+- **Fluid first-run OOBE & returning-user scan**: Smooth crimson running-rabbit to white mark morph over a living radial fluid mesh, bottom-center hardware summary, returning-user detection (`"Seems like you already configured Ditto before"`), and automatic compile-prompt skipping when caches already exist.
+- **Performance & hardware detection**: Restored portable AVX2 + PGO build for `hustler_game.dll`, gated redundant `bilateral3` sky texture loads behind `!has_depth`, and fixed 16 GB PCs reporting 15.7 to 15.9 GB usable RAM from being misclassified as `Series S`.
+- **UI polish & motion**: Restored standard WinUI 3 left navigation selection indicator, fixed button alignment and clipping across languages, brightened dark-mode accent text (`#FF858E`) for WCAG AA contrast, added lightweight Windows-animation-aware transitions, and removed phantom `Ctrl+K` accelerator tooltips.
+
+## Graphics Presets
+
+| Preset | Target | Textures | Ray Reconstruction | Reflections | Shadows | Best for |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Series S** | `series-s` | `1 level down` | Off | Medium | Low | 8 GB GPUs or lower memory usage |
+| **Series X** | `series-x` | Full | On (`default`) | High | Medium | Balanced console look with Ray Reconstruction |
+| **Series X Advanced** | `series-x` | Full | On (`bilateral3`) | Ultra + Raw + Full | Low sun/local/RT, Medium soft | High reflection clarity with lighter shadows |
+| **PS5 Pro** | `series-x` | Full | On (`default`) | Ultra + Raw + Full | High sun/local/soft, Ultra RT local | Higher shadow, volumetric, character, and vehicle detail (VRS off) |
+
+## Optional Runtime Folders
+
+Place only the optional third-party libraries you want beside `hustler.exe` / `ditto-core.exe`:
+
+| Folder | Contents | Feature |
+| --- | --- | --- |
+| `dlss\` | `nvngx_dlss.dll`, `nvngx_dlssd.dll` | DLSS Super Resolution and Ray Reconstruction |
+| `dlssnr\` | `nvngx_dlssnr.dll` | DLSS 5 Neural Rendering (experimental) |
+| `streamline\` | `sl.interposer.dll` and Streamline plugins | DLSS Frame Generation and NVIDIA Reflex |
+| `fsr\` | `amd_fidelityfx_loader_dx12.dll` + `amd_fidelityfx_upscaler_dx12.dll` (or `amd_fidelityfx_dx12.dll`) | AMD FSR upscaling |
+| `xess\` | `libxess_fg.dll`, `libxell.dll` | Intel XeSS Frame Generation |
+| `reshade\` | `ReShade64.dll` (or `dxgi.dll` beside the executable) | ReShade post-processing |
+| `mods\` | `.asi`, `.dll` (and `ViceHook.dll` if used) | Native mods (on by default) |
+
+## Key Runtime Features
+
+- **Upscaling & Neural Rendering**: NVIDIA DLSS SR (presets A to O), AMD FSR, optional DLSS 5 Neural Rendering, and CAS/RCAS sharpening.
+- **Ray Tracing & Reflections**: DLSS Ray Reconstruction (auto Preset F on driver 580+ with `bilateral3` hit-distance filtering), `raw_reflections`, `full_reflections`, and live `rt_reflections` tuning.
+- **Frame Generation**: NVIDIA Streamline (2x to 4x) and Intel XeSS Frame Generation paired with NVIDIA Reflex and HUD-less separation.
+- **ReBAR-off fallback**: Falls back automatically to `D3D12_HEAP_TYPE_CUSTOM` (`WRITE_COMBINE`, `L0`) when `GPUUploadHeapSupported` is unavailable (slower over PCIe; enable Resizable BAR in BIOS for best speed).
+- **Ultrawide, 16:10, HDR10, and cutscene bars**: Native wide/tall aspect ratios, automatic UI scaling, BT.2020 PQ HDR10 output, and live `cutscene_bars` toggle.
+- **Controllers & audio**: `bindings.ini` remapping, DualSense adaptive triggers, lightbar, touchpad, controller speaker routing (USB and Bluetooth Opus), and Bluetooth 3 kHz haptics.
+- **Mods & ReShade**: Native `.asi`/`.dll` mod loading (with ViceHook delegation) and early ReShade loading (`LARP_RESHADE=0` to disable).
+- **CPU & memory tuning**: Vectorized AVX2/AVX-512 software occlusion (`LARP_OCCLUSION_OPT=1`), RAM-aware pipeline retention (`2048` on 8 GB, `3584` on 16 GB, higher on 32/64 GB), and DirectStorage scheduling patches.
+
+## Portable Mode & Data Safety
+
+- Interface settings (`ditto-config.json`, `ditto-window.json`, `playtime.json`, `mod-profiles.json`) live in `%APPDATA%\Ditto`. Create an empty `ditto-portable.txt` beside `Ditto.exe` to store everything inside that folder instead.
+- Before modifying an existing `settings.ini` for the first time, Ditto backs it up as `settings.ini.ditto.bak`.
+
+## Credits & References
+
+Ditto builds on and borrows ideas or patches from these projects and contributors:
+
+- [Hustler by CoinToss](https://github.com/codyrainy-bit/hustler-by-cointoss) (base Hustler d137 runtime and build layout)
+- [VODKA](https://github.com/skuza-oss/vodka) ([mirror](https://git.gtahub.st/skuza/vodka)) (raw/full reflection design, Photo Mode capture convention, PS5 Pro preset reference, launcher workflow, and VRAM estimation ideas)
+- [larp-more-better (LMB)](https://github.com/larp-more-better/larp-more-better) (`rtultra` live RT reflection tuning, offline achievement schema, and preset references)
+- [Darner](https://git.gtahub.st/TrustNo1/Darner) (`mouselook`, `menumouse`, `mnk`, `vi_patch`, prompt font hooks, BCPack parity tests, PGO helpers, `cvv`, `shapes`, `cutscene_bars`, `fsr`, `speaker`, and Bluetooth haptics references)
+- [dualsense-ps5-parity](https://github.com/Chris346logo/dualsense-ps5-parity) by Chris346logo (DualSense speaker mix-group design)
+- [jaxe](https://github.com/MrEikka/jaxe) by MrEikka (Intel XeSS Frame Generation swap-chain reference)
+- [VI-Patch](https://github.com/ZiZc3/VI-Patch) by ZiZc3 (screen-edge patch)
+- [Larp-Universal-Rain-Fix](https://github.com/KetcappDev/Larp-Universal-Rain-Fix) (MIT, rain fix reference)
+- [larp-weather-fix](https://github.com/sov87/larp-weather-fix) (weather fix reference)
+- [MFG-Unlocker](https://github.com/dashdogy/MFG-Unlocker) (DLSS Frame Generation support reference on RTX 20/30/40)
+- [VI-Ultrawide](https://github.com/outcome/VI-Ultrawide) (ultrawide aspect and HUD layout reference)
+
+## Building from Source
+
+### Core runtime (Rust)
+
+Requires Rust 1.98.1 (pinned by `rust-toolchain.toml`) and Visual Studio C++ Build Tools.
+
+```powershell
+cargo check --locked -p hustler-game
+cargo build --release --locked -p hustler-game
+```
+
+For portable AVX2 builds, pass `-Ctarget-feature=+avx2,+fma,+bmi1,+bmi2`.
+
+### Desktop interface (.NET 8 / WinUI 3)
+
+Requires Windows 10 (build 19041+) or Windows 11 x64 and the .NET 8 SDK. Visual Studio is not required.
+
+```powershell
+dotnet test launcher\tests\Ditto.Core.Tests\Ditto.Core.Tests.csproj -c Release -p:Platform=x64
+dotnet publish launcher\src\Ditto.App\Ditto.App.csproj -c Release -p:Platform=x64 -r win-x64 --self-contained false
+```
+
+## License
+
+GPL-3.0-or-later. See [LICENSE](LICENSE).
