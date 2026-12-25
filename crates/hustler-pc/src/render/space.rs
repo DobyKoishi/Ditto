@@ -66,11 +66,11 @@ const PER: u64 = STEP / GRANULE;
 /// card that the processor sees takes 0.35 ms to make for each MiB and 0.25 ms to give back, in heaps of whatever size.
 const HEAP: u64 = 4 << 20;
 /// Frames such a heap stays with nothing in it.
-const KEPT: u64 = 60;
+const KEPT: u64 = 300;
 /// With fewer free granules than this, heaps are made ahead of need ...
-const LOW: usize = (16 << 20) / GRANULE as usize;
+const LOW: usize = (32 << 20) / GRANULE as usize;
 /// ... and so many heaps with nothing in them stay for good.
-const SPARE: usize = 4;
+const SPARE: usize = 8;
 /// The most blocks of the title's memory that the card is shown.
 const SHOWS: usize = 4096;
 /// How much is taken at the most until two kinds of memory lie in a row.

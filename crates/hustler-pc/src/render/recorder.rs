@@ -2378,7 +2378,14 @@ impl Recorder {
                     None => (NULL, 0),
                 };
             }
-            let stamps = [0, 1, 2, 3].map(|i| self.tables[n][i].stamp);
+            let stamps = std::array::from_fn(|i| {
+                let (layout, slot) = roots.tables[i];
+                if layout != 0 && (slot >= 64 || (run.slot_mask & (1u64 << slot)) != 0) {
+                    self.tables[n][i].stamp
+                } else {
+                    0
+                }
+            });
             let key = (std::ptr::from_ref(run) as usize, stamps);
             if let Some(&known) = self.runs.get(&key) {
                 self.tally.runs_kept += 1;

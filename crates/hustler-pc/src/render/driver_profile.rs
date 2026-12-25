@@ -14,6 +14,13 @@ pub(super) const NVIDIA: u32 = 0x10de;
 
 const SETTING: u32 = 0x001a_bc0f;
 const ENOUGH: u32 = 1 << 30;
+/// NVIDIA DRS Resizable BAR profile settings (`rBAR - Feature`, `rBAR - Options`, `rBAR - Size Limit`).
+const RBAR_FEATURE: u32 = 0x000f_00ba;
+const RBAR_OPTIONS: u32 = 0x000f_00bb;
+const RBAR_SIZE_LIMIT: u32 = 0x000f_00ff;
+const RBAR_MIN_SIZE: u64 = 1 << 30;
+const KIND_DWORD: u32 = 0;
+const KIND_BINARY: u32 = 1;
 /// The profile a program without one gets.
 const PROFILE: &str = "Hustler";
 
@@ -153,8 +160,25 @@ pub(super) fn busy() -> Option<f32> {
     (answer == 0 && states.parts[0][0] & 1 != 0).then_some(states.parts[0][1] as f32)
 }
 
-/// Sees to it that this program's profile has [`ENOUGH`]. The value there was, and the one there is now.
-fn set() -> Result<(u32, u32), Refused> {
+fn encode_binary_u64(setting: &mut Setting, id: u32, val: u64) {
+    setting.id = id;
+    setting.kind = KIND_BINARY;
+    setting.value[0] = 8;
+    setting.value[1] = val as u32;
+    setting.value[2] = (val >> 32) as u32;
+}
+
+fn decode_binary_u64(setting: &Setting) -> Option<u64> {
+    if setting.kind == KIND_BINARY && setting.value[0] >= 8 {
+        Some(u64::from(setting.value[1]) | (u64::from(setting.value[2]) << 32))
+    } else {
+        None
+    }
+}
+
+/// Sees to it that this program's profile has [`ENOUGH`] and Resizable BAR enabled.
+/// Returns `(shader_heap_before, shader_heap_now, rbar_changed)`.
+fn set() -> Result<(u32, u32, bool), Refused> {
     let path = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut whole = path.to_str().and_then(text).ok_or("the program's path is too long for the driver")?;
     let name = path.file_name().and_then(|n| n.to_str()).and_then(text).ok_or("the program's name is too long for the driver")?;
@@ -173,7 +197,7 @@ fn set() -> Result<(u32, u32), Refused> {
 
 /// # Safety
 /// `all` is an open session.
-unsafe fn in_session(driver: &Driver, all: Handle, whole: &mut Text, name: Text) -> Result<(u32, u32), Refused> {
+unsafe fn in_session(driver: &Driver, all: Handle, whole: &mut Text, name: Text) -> Result<(u32, u32, bool), Refused> {
     // SAFETY: as in `set`.
     unsafe {
         let load: unsafe extern "C" fn(Handle) -> i32 = driver.get(0x375d_bd6b)?;
@@ -215,13 +239,47 @@ unsafe fn in_session(driver: &Driver, all: Handle, whole: &mut Text, name: Text)
         let now = before.max(ENOUGH);
         if now != before {
             let mut setting = empty::<Setting>();
-            (setting.id, setting.value[0]) = (SETTING, now);
+            (setting.id, setting.kind, setting.value[0]) = (SETTING, KIND_DWORD, now);
             good(write(all, profile, &mut *setting), "NvAPI_DRS_SetSetting")?;
         }
-        if new || now != before {
+        // Best-effort: enable Resizable BAR on this profile so Windows 10 / pre-24H2 NVAPI CVV exposes full BAR1.
+        let mut rbar_changed = false;
+        let mut set_dword_if_needed = |id: u32, want: u32| {
+            let mut cur = empty::<Setting>();
+            let has = match read(all, profile, id, &mut *cur) {
+                0 => cur.value[0] == want,
+                NO_SUCH_SETTING => false,
+                _ => return,
+            };
+            if !has {
+                let mut s = empty::<Setting>();
+                (s.id, s.kind, s.value[0]) = (id, KIND_DWORD, want);
+                if write(all, profile, &mut *s) == 0 {
+                    rbar_changed = true;
+                }
+            }
+        };
+        set_dword_if_needed(RBAR_FEATURE, 1);
+        set_dword_if_needed(RBAR_OPTIONS, 1);
+        {
+            let mut cur = empty::<Setting>();
+            let cur_limit = match read(all, profile, RBAR_SIZE_LIMIT, &mut *cur) {
+                0 => decode_binary_u64(&cur).unwrap_or(0),
+                NO_SUCH_SETTING => 0,
+                _ => RBAR_MIN_SIZE,
+            };
+            if cur_limit < RBAR_MIN_SIZE {
+                let mut s = empty::<Setting>();
+                encode_binary_u64(&mut s, RBAR_SIZE_LIMIT, RBAR_MIN_SIZE);
+                if write(all, profile, &mut *s) == 0 {
+                    rbar_changed = true;
+                }
+            }
+        }
+        if new || now != before || rbar_changed {
             good(save(all), "NvAPI_DRS_SaveSettings")?;
         }
-        Ok((before, now))
+        Ok((before, now, rbar_changed))
     }
 }
 
@@ -232,19 +290,32 @@ pub(super) fn ask_for_room() {
         return;
     }
     let there = set();
-    if let Ok((before, _)) = &there {
+    if let Ok((before, _, _)) = &there {
         crate::session::room_for_programs(*before);
     }
     match there {
-        Ok((before, now)) if before == now => tracing::info!("PC renderer: the driver keeps {} MiB for this program's programs", now >> 20),
-        Ok((before, now)) => {
-            tracing::info!("PC renderer: the driver is to keep {} MiB for this program's programs ({} MiB before); from the next start on for certain", now >> 20, before >> 20);
+        Ok((before, now, rbar_changed)) => {
+            if before == now {
+                tracing::info!("PC renderer: the driver keeps {} MiB for this program's programs", now >> 20);
+            } else {
+                tracing::info!(
+                    "PC renderer: the driver is to keep {} MiB for this program's programs ({} MiB before); from the next start on for certain",
+                    now >> 20,
+                    before >> 20
+                );
+            }
+            if rbar_changed {
+                tracing::info!(
+                    "PC renderer: enabled Resizable BAR in NVIDIA driver profile (rBAR Feature/Options/Size Limit >= {} MiB); takes effect on next launch if BAR1 is still 256 MiB",
+                    RBAR_MIN_SIZE >> 20
+                );
+            }
         }
         Err(Refused(why, ADMINISTRATORS_ONLY)) => tracing::warn!(
-            "PC renderer: the driver should keep more room for this program's programs, and only an administrator may say so ({why}): start it as administrator once, or put \
-             {ENOUGH:#010x} into setting {SETTING:#010x} of its profile"
+            "PC renderer: the driver should keep more room / enable ReBAR for this program's profile, and only an administrator may say so ({why}): start it as administrator once, or set \
+             {SETTING:#010x}={ENOUGH:#010x} and rBAR ({RBAR_FEATURE:#010x}=1, {RBAR_OPTIONS:#010x}=1, {RBAR_SIZE_LIMIT:#010x}={RBAR_MIN_SIZE:#018x}) in its profile"
         ),
-        Err(Refused(why, _)) => tracing::warn!("PC renderer: the driver could not be asked to keep more room for this program's programs: {why}"),
+        Err(Refused(why, _)) => tracing::warn!("PC renderer: the driver could not be asked to update this program's profile: {why}"),
     }
 }
 

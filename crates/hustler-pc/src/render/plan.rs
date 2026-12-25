@@ -104,6 +104,8 @@ pub struct Run {
     pub param: u32,
     pub count: u32,
     pub views: Vec<(u32, TableView)>,
+    /// Bitmask of title table slots (`TableView::slot`) referenced by `views` (`u64::MAX` if any slot >= 64).
+    pub slot_mask: u64,
 }
 
 /// `count` samplers from entry `first` of a table, in one run of the sampler heap.

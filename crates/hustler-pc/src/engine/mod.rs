@@ -19,12 +19,15 @@ pub(crate) mod order;
 pub mod rain;
 mod rain_range;
 mod ranges;
+mod reflection_tiles;
 pub mod rt_reflections;
+mod rt_room;
 pub mod shapes;
 mod small;
 mod tables;
 mod textures;
 pub mod threads;
+mod unheld;
 pub mod view_angle;
 mod weather;
 
@@ -100,11 +103,18 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         view_angle::install(base)?;
         crowds::install(base, hooks)?;
         rain_range::install(base, hooks)?;
+        reflection_tiles::install(base, hooks)?;
         occlusion::install(base);
     }
     // (These two only if they are asked for: `LARP_WEATHER_FIX=1`, `LARP_RAIN_FIX=1` or the setting.)
     weather::install(base);
     rain::install(base, weather::installed());
+    if let Err(why) = unsafe { rt_room::install(base) } {
+        tracing::warn!(why, "the engine: running without optional patch");
+    }
+    if let Err(why) = unsafe { unheld::install(base, hooks) } {
+        tracing::warn!(why, "the engine: running without optional patch");
+    }
     tracing::info!("the engine: every change is in place");
     Ok(())
 }

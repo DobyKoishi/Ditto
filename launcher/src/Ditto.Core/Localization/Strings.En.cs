@@ -507,6 +507,19 @@ public static class StringsEn
         ["OobeCompileSummaryImported"] = "Data copied into Ditto's standalone folder. Compile new pipelines and shaders next.",
         ["OobeCompileSummaryFresh"] = "Configuration saved. Compile pipelines and shaders now for smooth first launch.",
         ["OobeCompileNowButton"] = "Compile now & enter Ditto",
-        ["OobeCompileLaterButton"] = "Enter Ditto (compile later)"
+        ["OobeCompileLaterButton"] = "Enter Ditto (compile later)",
+        ["OobePackTitle"] = "Preparing shader pack",
+        ["OobePackBody"] = "Ditto builds render.pack directly from your own game files once on this PC. You can cancel and resume anytime.",
+        ["OobePackReady"] = "Shader pack ready.",
+        ["OobePackFailed"] = "Shader pack build failed.",
+        ["OobePackRetryButton"] = "Retry",
+        ["SystemPackBuildButton"] = "Build shader pack",
+        ["SystemPackRebuildButton"] = "Rebuild shader pack",
+        ["SystemPackStatusBuilt"] = "Shader pack ready",
+        ["SystemPackStatusMissing"] = "Shader pack not built yet",
+        ["SystemPackBuilding"] = "Building render.pack",
+        ["SystemPackDone"] = "render.pack built successfully",
+        ["SystemPackCancelled"] = "Shader pack build paused (resume anytime)",
+        ["SystemPackFailed"] = "Failed to build render.pack"
     };
 }

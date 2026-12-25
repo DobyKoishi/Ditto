@@ -79,7 +79,8 @@ struct Ready {
 }
 
 impl Ready {
-    const TAG: &[u8; 8] = b"HPCDONE2";
+    /// (2 was also said where Windows kept nothing: [`super::finished`].)
+    const TAG: &[u8; 8] = b"HPCDONE4";
 
     /// `head`: names the card and what belongs to it ([`compiled::card`]). `files`: a file that is another one has another length or time.
     fn new(folder: &Path, program: &Path, head: &[u8], files: &[PathBuf]) -> Ready {
@@ -408,9 +409,22 @@ impl Speed {
 pub fn only_compiles() -> Option<usize> {
     match std::env::var(COMPILES).ok()?.trim().parse().ok()? {
         0 => None,
-        1 => Some(std::thread::available_parallelism().map_or(4, |n| n.get().saturating_sub(2)).max(1)),
+        1 => Some(threads_for(std::thread::available_parallelism().map_or(4, |n| n.get()), free_memory())),
         n => Some(n),
     }
+}
+
+fn threads_for(processors: usize, free: u64) -> usize {
+    const EACH: u64 = 512 << 20;
+    const LEAST: usize = 4;
+    processors.saturating_sub(2).clamp(1, LEAST.max((free / EACH) as usize))
+}
+
+fn free_memory() -> u64 {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut mem = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    // SAFETY: valid MEMORYSTATUSEX with dwLength initialized.
+    if unsafe { GlobalMemoryStatusEx(&mut mem) } != 0 { mem.ullAvailPageFile } else { u64::MAX }
 }
 
 /// The game that started this process.

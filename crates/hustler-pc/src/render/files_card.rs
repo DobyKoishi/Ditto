@@ -217,6 +217,11 @@ impl Tex {
         if let Stand::There(m) = &*lock(&self.made) { m.place.bytes } else { 0 }
     }
 
+    /// The card would not have it, and it stays like that.
+    pub(super) fn refused(&self) -> bool {
+        matches!(*lock(&self.made), Stand::Failed)
+    }
+
     fn make(&self) -> Option<Arc<Made>> {
         let began = Instant::now();
         let made = self.placed().map_err(|why| self.card.failed(&format!("a texture of a file's: {why}"))).ok();
@@ -395,7 +400,7 @@ pub(super) struct Card {
     /// Windows lets us have little more than we have.
     short: AtomicBool,
     room: Mutex<Room>,
-    jobs: Mutex<VecDeque<Job>>,
+    jobs: Mutex<(VecDeque<Job>, usize)>,
     /// Set when there is something to do; set when the card has come so far.
     woken: [Event; 2],
     adapter: Option<IDXGIAdapter3>,
@@ -635,7 +640,7 @@ impl Card {
     /// Whether the card, or the worker, has something of ours to do.
     fn busy(&self) -> bool {
         // SAFETY: a plain query.
-        !lock(&self.jobs).is_empty() || unsafe { self.fence.GetCompletedValue() } < *lock(&self.sent)
+        !lock(&self.jobs).0.is_empty() || unsafe { self.fence.GetCompletedValue() } < *lock(&self.sent)
     }
 
     /// Lays pieces (level, slice) of a read out for `to`. Also which of them could be.
@@ -681,14 +686,46 @@ impl Card {
 
     /// Asks for a texture to be filled. Those of one handle are done in the order they were asked for.
     pub(super) fn send(&self, job: Job) {
-        lock(&self.jobs).push_back(job);
+        lock(&self.jobs).0.push_back(job);
         // SAFETY: our event.
         let _ = unsafe { SetEvent(self.woken[0].0) };
+    }
+
+    /// Somebody waits for those of these handles: they go before all others, and by themselves. What one of them shows or takes levels over from may
+    /// have been sent for another handle and wait here, too: that goes along, with all that handle was to have before it.
+    pub(super) fn first(&self, its: &mut dyn FnMut(u64) -> bool) {
+        let promoted = {
+            let mut jobs = lock(&self.jobs);
+            let already = jobs.1;
+            let (mut handles, mut textures) = (Vec::new(), Vec::new());
+            let mut first = vec![false; jobs.0.len()];
+            for (i, (j, urgent)) in jobs.0.iter().zip(&mut first).enumerate().rev() {
+                *urgent = i < already || handles.contains(&j.handle) || textures.contains(&Arc::as_ptr(&j.into)) || its(j.handle);
+                if *urgent {
+                    handles.push(j.handle);
+                    textures.push(Arc::as_ptr(&j.into));
+                    textures.extend(j.kept.iter().map(|(old, _)| Arc::as_ptr(old)));
+                }
+            }
+            let mut flags = first.into_iter();
+            let count = to_the_front(&mut jobs.0, |_| flags.next().unwrap_or(false));
+            jobs.1 = count;
+            count
+        };
+        if promoted > 0 {
+            // SAFETY: our event.
+            let _ = unsafe { SetEvent(self.woken[0].0) };
+        }
     }
 
     /// Jobs for one list.
     fn next(&self) -> Vec<Job> {
         let mut jobs = lock(&self.jobs);
+        let first = std::mem::take(&mut jobs.1);
+        let jobs = &mut jobs.0;
+        if first > 0 {
+            return jobs.drain(..first).collect();
+        }
         let (mut n, mut bytes) = (0, 0);
         while n < jobs.len() && bytes < AT_ONCE {
             bytes += jobs[n].uploads.iter().map(|u| u.bytes).sum::<u64>();
@@ -790,6 +827,15 @@ impl Card {
             n(&c.stubborn),
         )
     }
+}
+
+/// Puts those that are `so` before all others, either in the order they were in. How many there are.
+pub(super) fn to_the_front<T>(all: &mut VecDeque<T>, mut so: impl FnMut(&T) -> bool) -> usize {
+    let (mut first, others): (VecDeque<T>, VecDeque<T>) = std::mem::take(all).into_iter().partition(|t| so(t));
+    let n = first.len();
+    first.extend(others);
+    *all = first;
+    n
 }
 
 fn of_part(texture: &ID3D12Resource, part: u32) -> D3D12_TEXTURE_COPY_LOCATION {
@@ -915,7 +961,7 @@ impl Worker {
     /// Whether the card has nothing to do for us.
     #[cfg(test)]
     pub(super) fn idle(&self, card: &Card) -> bool {
-        self.flights.is_empty() && lock(&card.jobs).is_empty() && lock(&card.moves).is_empty()
+        self.flights.is_empty() && lock(&card.jobs).0.is_empty() && lock(&card.moves).is_empty()
     }
 
     /// Sends some textures to other places.
@@ -1205,5 +1251,37 @@ mod tests {
             assert!(view(not).is_none(), "{format} as {not}");
         }
         assert_eq!(gpu.complaints(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn to_the_front_keeps_relative_order_for_both_groups() {
+        let mut q = VecDeque::from([1, 2, 3, 4, 5, 6]);
+        let moved = to_the_front(&mut q, |&x| x == 2 || x == 5);
+        assert_eq!(moved, 2);
+        assert_eq!(q.into_iter().collect::<Vec<_>>(), vec![2, 5, 1, 3, 4, 6]);
+
+        let mut empty: VecDeque<i32> = VecDeque::new();
+        assert_eq!(to_the_front(&mut empty, |_| true), 0);
+        assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn urgent_jobs_drain_first_without_demoting_prior_urgent_ones() {
+        fn promote(q: &mut VecDeque<u64>, urgent: &mut usize, target: u64) {
+            let mut flags = vec![false; q.len()];
+            for (i, (&h, u)) in q.iter().zip(&mut flags).enumerate() {
+                *u = i < *urgent || h == target;
+            }
+            let mut it = flags.into_iter();
+            *urgent = to_the_front(q, |_| it.next().unwrap_or(false));
+        }
+        let mut q = VecDeque::from([10u64, 20, 30, 40, 50]);
+        let mut urgent = 0usize;
+        promote(&mut q, &mut urgent, 40);
+        assert_eq!(urgent, 1);
+        assert_eq!(q.iter().copied().collect::<Vec<_>>(), vec![40, 10, 20, 30, 50]);
+        promote(&mut q, &mut urgent, 20);
+        assert_eq!(urgent, 2);
+        assert_eq!(q.iter().copied().collect::<Vec<_>>(), vec![40, 20, 10, 30, 50]);
     }
 }

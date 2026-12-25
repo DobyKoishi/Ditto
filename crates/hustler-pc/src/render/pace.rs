@@ -4,8 +4,10 @@
 //! goes on without, and the turn of the screen's picture, for which it does wait before each present. That holds it to its rate. Here one clock
 //! stands for all of them. It ticks once in the length of a frame, counted from its start, so that being late once does not add up; and an event
 //! happens once a tick, so no two waits for the same one end on one tick.
+//! A picture that comes too late moves the clock: the next has its whole length after it. Else it would come sooner than that, to catch up, and a long
+//! frame would be followed by a short one: twice uneven instead of once. (`LARP_PACE_EVEN=0`: it catches up.)
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 /// What a wait of the engine's is for: that one counts its frames.
@@ -56,6 +58,11 @@ impl Clock {
         // for a wait that only looks.)
         if limit >= left && tick > last + 1 { (tick - 1, Duration::ZERO) } else { (tick, left) }
     }
+
+    /// A wait was over at once, on `tick`, for that had passed: the next tick comes a whole frame from `now`.
+    fn late(&mut self, tick: u64, now: Instant) {
+        (self.since, self.first) = (now, tick);
+    }
 }
 
 /// See the module.
@@ -65,6 +72,8 @@ pub(super) struct Pace {
     cap: fn() -> Option<u32>,
     /// Is told that a frame begins, with the length it should have, and says its number.
     begins: fn(Duration) -> u64,
+    /// A late picture moves the clock.
+    even: bool,
     /// Waits that ended with their event, of them at once, and with their time; microseconds slept.
     counts: [AtomicU64; 4],
 }
@@ -72,7 +81,7 @@ pub(super) struct Pace {
 impl Pace {
     pub(super) fn new(cap: fn() -> Option<u32>, begins: fn(Duration) -> u64) -> Pace {
         let clock = Clock { asked: SIXTIETH, every: SIXTIETH, since: Instant::now(), first: 0, last: [0; 3] };
-        Pace { clock: Mutex::new(clock), cap, begins, counts: Default::default() }
+        Pace { clock: Mutex::new(clock), cap, begins, even: even(), counts: Default::default() }
     }
 
     fn clock(&self) -> std::sync::MutexGuard<'_, Clock> {
@@ -104,6 +113,9 @@ impl Pace {
                 c.set(every, now);
             }
             let (tick, left) = c.next(place, limit, now);
+            if self.even && left.is_zero() && !limit.is_zero() {
+                c.late(tick, now);
+            }
             (tick, left, every)
         };
         let came = left <= limit;
@@ -129,6 +141,11 @@ impl Pace {
         let [with, at_once, without, time] = self.counts.each_ref().map(|c| c.load(Relaxed));
         format!("pace: a frame every {every:?} (the engine asks for {asked:?}); {with} waits for an event, {at_once} of them over at once, {without} that only looked; slept {} ms in all", time / 1000)
     }
+}
+
+fn even() -> bool {
+    static EVEN: OnceLock<bool> = OnceLock::new();
+    *EVEN.get_or_init(|| !std::env::var("LARP_PACE_EVEN").is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no")))
 }
 
 fn sleep(time: Duration) {
@@ -182,6 +199,25 @@ mod tests {
         c.set(20 * MS, start + 50 * MS);
         assert_eq!(c.next(2, ever, start + 55 * MS), (4, 15 * MS));
         assert_eq!(c.next(0, ever, start + 55 * MS), (3, Duration::ZERO));
+    }
+
+    #[test]
+    fn after_a_late_picture_the_next_has_its_whole_length() {
+        let start = Instant::now();
+        let mut c = Clock { asked: SIXTIETH, every: 10 * MS, since: start, first: 0, last: [0; 3] };
+        let ever = 1000 * MS;
+        c.last[2] = 1;
+        // The second is 13 ms late.
+        let (tick, left) = c.next(2, ever, start + 33 * MS);
+        assert_eq!((tick, left), (3, Duration::ZERO));
+        c.late(tick, start + 33 * MS);
+        c.last[2] = tick;
+        // The next is there 4 ms later, and is shown 10 ms after the late one; those behind it follow in step.
+        assert_eq!(c.next(2, ever, start + 37 * MS), (4, 6 * MS));
+        c.last[2] = 4;
+        assert_eq!(c.next(2, ever, start + 44 * MS), (5, 9 * MS));
+        // The other event's ticks still only count up.
+        assert_eq!(c.next(0, Duration::ZERO, start + 44 * MS), (5, 9 * MS));
     }
 
     #[test]

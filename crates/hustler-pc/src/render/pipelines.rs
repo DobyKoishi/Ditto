@@ -129,13 +129,13 @@ const TOLD: u64 = 64;
 /// 90, when Windows is putting its file of them in order ([`super::finished`]).
 pub(crate) fn kept_with(memory: u64) -> usize {
     if memory <= 12 << 30 {
-        return 2048;
+        return 2560;
     }
     if memory <= 18 << 30 {
-        return 3584;
+        return 5120;
     }
     match memory >> 30 {
-        0..20 => KEPT,
+        0..20 => 5120,
         20..44 => 2 * KEPT,
         _ => 4 * KEPT,
     }
@@ -155,7 +155,7 @@ pub(crate) fn kept_here() -> usize {
     kept_with(memory)
 }
 /// So many turns a state stays at least after a draw wanted it.
-pub(crate) const STAYS: u32 = 30;
+pub(crate) const STAYS: u32 = 180;
 
 impl Made {
     /// The pipeline state, once it is made. It stays for [`STAYS`] turns after a draw wanted it ([`Pipelines::want`]).
@@ -850,8 +850,22 @@ impl std::fmt::Display for Programs {
     }
 }
 
+/// The prepass before breakable glass: AMD's compiler crashes on RX 9060 XT / 9070 (`amdxc64.dll`).
+/// Opt back in with `LARP_AMD_GLASS_PREPASS=1`.
+const GLASS_AHEAD: u64 = 0xCAD3_ECFD_CDCF_2A7D;
+
+fn skip_amd_glass_prepass(p: &Pipeline) -> bool {
+    if !super::card::radeon() || std::env::var("LARP_AMD_GLASS_PREPASS").is_ok_and(|v| v.trim() == "1") {
+        return false;
+    }
+    [p.compute, p.mesh, p.vertex, p.pixel].into_iter().flatten().any(|h| h == GLASS_AHEAD)
+}
+
 impl Programs {
     fn of(pack: &Pack, p: &Pipeline, quad: bool) -> Result<Self, String> {
+        if skip_amd_glass_prepass(p) {
+            return Err(format!("the program {GLASS_AHEAD:016x} is left out on AMD (set LARP_AMD_GLASS_PREPASS=1 to draw it)"));
+        }
         let (stage, hash) = match (p.compute, p.mesh, p.vertex) {
             (Some(h), None, None) if p.pixel.is_none() => (Stage::Compute, h),
             (None, Some(h), None) if p.graphics.is_some() => (Stage::Mesh, h),
@@ -880,8 +894,8 @@ impl Programs {
             return Ok((first.code.clone(), Some(pixel)));
         };
         // A mesh program that hands on too much for its usual form: the one joined with this pixel program.
-        let mut forms = joined::forms(first.hash).filter(|_| mesh).peekable();
-        if forms.peek().is_none() {
+        let forms = if mesh { joined::of(pack, first.hash) } else { Vec::new() };
+        if forms.is_empty() {
             return Err(why);
         }
         let Pixel::Of(p) = &self.pixel else { return Err(why) };
@@ -889,8 +903,7 @@ impl Programs {
         let taken = values::taken(&pixel)?;
         // (One joined with another may fit it too, and hands on values nobody takes: its own has the fewest.)
         let mut own: Option<(usize, Code)> = None;
-        for form in forms {
-            let Some(code) = pack.joined(form, Stage::Mesh) else { continue };
+        for code in forms {
             let handed = values::handed_on(&code)?;
             if values::misfit(&handed, &taken, true).is_none() && own.as_ref().is_none_or(|o| handed.len() < o.0) {
                 own = Some((handed.len(), code));
@@ -1472,7 +1485,7 @@ pub(crate) mod tests {
     #[test]
     fn a_pc_with_more_memory_keeps_more_of_them() {
         // Windows says a little less than there is.
-        assert_eq!([8, 16, 32, 64].map(|gb: u64| kept_with((gb << 30) - (900 << 20))), [2048, 3584, 2 * KEPT, 4 * KEPT]);
+        assert_eq!([8, 16, 32, 64].map(|gb: u64| kept_with((gb << 30) - (900 << 20))), [2560, 5120, 2 * KEPT, 4 * KEPT]);
         assert!(kept_here() >= 2048);
         // A thread that sleeps is not at work.
         let at_work = AtWork::now();

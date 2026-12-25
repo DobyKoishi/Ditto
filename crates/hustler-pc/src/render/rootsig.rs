@@ -244,7 +244,15 @@ impl Params {
     fn run(&mut self, stage: Stage, kind: D3D12_DESCRIPTOR_RANGE_TYPE, views: &[(u8, TableView)]) -> Run {
         let first = u32::from(views[0].0);
         let count = u32::from(views[views.len() - 1].0) - first + 1;
-        Run { param: self.table(stage, kind, first, count), count, views: views.iter().map(|&(register, view)| (u32::from(register) - first, view)).collect() }
+        let mut slot_mask = 0u64;
+        for &(_, view) in views {
+            if view.slot < 64 {
+                slot_mask |= 1u64 << view.slot;
+            } else {
+                slot_mask = u64::MAX;
+            }
+        }
+        Run { param: self.table(stage, kind, first, count), count, views: views.iter().map(|&(register, view)| (u32::from(register) - first, view)).collect(), slot_mask }
     }
 
     /// The shared table. Its descriptors stay as they are; with that alone a driver may take the view of a buffer for a plain address, and a
@@ -624,7 +632,7 @@ pub(crate) mod tests {
             let (params, samplers, _) = read_back(&build(&[(stage, &program.bindings)], false).unwrap().bytes);
             // The program itself, and its joined forms, which have the same bindings.
             let joined: Vec<_> = match stage {
-                Stage::Mesh => super::super::joined::forms(hash).filter_map(|key| pack.joined(key, stage)).collect(),
+                Stage::Mesh => super::super::joined::of(&pack, hash),
                 _ => pack.joined(hash, stage).into_iter().collect(),
             };
             for (code, form) in joined.iter().map(|c| (c, "joined")).chain([(&program.code, "usual")]) {

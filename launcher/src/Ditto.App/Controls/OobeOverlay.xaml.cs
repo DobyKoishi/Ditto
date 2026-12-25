@@ -355,6 +355,10 @@ public sealed partial class OobeOverlay : UserControl
         CompileBodyText.Text = loc.Get("OobeCompileBody");
         CompileNowBtn.Content = loc.Get("OobeCompileNowButton");
         CompileLaterBtn.Content = loc.Get("OobeCompileLaterButton");
+        PackTitleText.Text = loc.Get("OobePackTitle");
+        PackBodyText.Text = loc.Get("OobePackBody");
+        PackRetryBtn.Content = loc.Get("OobePackRetryButton");
+        PackCancelBtn.Content = loc.Get("CancelButton");
         CompileSummaryText.Text = _cameFromImport
             ? loc.Get("OobeCompileSummaryImported")
             : loc.Get("OobeCompileSummaryFresh");
@@ -510,6 +514,7 @@ public sealed partial class OobeOverlay : UserControl
         ChooseView.Visibility = view == ChooseView ? Visibility.Visible : Visibility.Collapsed;
         ImportView.Visibility = view == ImportView ? Visibility.Visible : Visibility.Collapsed;
         FreshView.Visibility = view == FreshView ? Visibility.Visible : Visibility.Collapsed;
+        PreparePackView.Visibility = view == PreparePackView ? Visibility.Visible : Visibility.Collapsed;
         CompilePromptView.Visibility = view == CompilePromptView ? Visibility.Visible : Visibility.Collapsed;
         if (animate) UiMotionHelper.FadeSlideIn(view, fromY: 12, durationMs: 220);
     }
@@ -517,8 +522,14 @@ public sealed partial class OobeOverlay : UserControl
     private void OobeLangToggleBtn_Click(object sender, RoutedEventArgs e) => _vm?.ToggleLanguage();
     private void ReturningReconfig_Click(object sender, RoutedEventArgs e) => ShowSubView(ChooseView);
 
-    private void ReturningEnter_Click(object sender, RoutedEventArgs e)
+    private async void ReturningEnter_Click(object sender, RoutedEventArgs e)
     {
+        if (_vm is not null && NeedsCoreAssetPrep(_vm.Config))
+        {
+            _cameFromImport = false;
+            await RunOobePackBuildAsync();
+            return;
+        }
         if (_existing?.HasCompiledCache == true)
         {
             FinishOobe(startCompile: false);
@@ -588,7 +599,7 @@ public sealed partial class OobeOverlay : UserControl
         }
     }
 
-    private void DoImport_Click(object sender, RoutedEventArgs e)
+    private async void DoImport_Click(object sender, RoutedEventArgs e)
     {
         if (_vm is null || _selectedSource is null) return;
         try
@@ -628,6 +639,13 @@ public sealed partial class OobeOverlay : UserControl
             _vm.RefreshSaves();
             _vm.RefreshMods();
 
+            _cameFromImport = true;
+            if (NeedsCoreAssetPrep(_vm.Config))
+            {
+                await RunOobePackBuildAsync();
+                return;
+            }
+
             // Skip compile prompt automatically if shader/pipeline caches are already compiled.
             if (MigrationImportService.DetectExistingDittoState(_vm.Config, _snapshot).HasCompiledCache)
             {
@@ -635,7 +653,6 @@ public sealed partial class OobeOverlay : UserControl
                 return;
             }
 
-            _cameFromImport = true;
             CompileSummaryText.Text = _vm.Loc.Get("OobeCompileSummaryImported");
             ShowSubView(CompilePromptView);
         }
@@ -646,7 +663,7 @@ public sealed partial class OobeOverlay : UserControl
         }
     }
 
-    private void DoFresh_Click(object sender, RoutedEventArgs e)
+    private async void DoFresh_Click(object sender, RoutedEventArgs e)
     {
         if (_vm is null) return;
         var gameDir = FreshGameDirBox.Text.Trim();
@@ -657,15 +674,111 @@ public sealed partial class OobeOverlay : UserControl
         _vm.SaveConfig();
         _vm.ApplyPreset(_selectedFreshPresetId);
 
+        _cameFromImport = false;
+        if (NeedsCoreAssetPrep(_vm.Config))
+        {
+            await RunOobePackBuildAsync();
+            return;
+        }
+
         if (MigrationImportService.DetectExistingDittoState(_vm.Config, _snapshot).HasCompiledCache)
         {
             FinishOobe(startCompile: false);
             return;
         }
 
-        _cameFromImport = false;
         CompileSummaryText.Text = _vm.Loc.Get("OobeCompileSummaryFresh");
         ShowSubView(CompilePromptView);
+    }
+
+    private static bool NeedsCoreAssetPrep(LauncherConfig config)
+    {
+        if (string.IsNullOrWhiteSpace(config.Paths.GameDir) ||
+            !File.Exists(Path.Combine(config.Paths.GameDir, RuntimeLaunchBuilder.GameExecutableName)))
+        {
+            return false;
+        }
+
+        var needsExe = !File.Exists(config.Paths.RuntimeExe) &&
+                       RuntimeLaunchBuilder.TryFindCoreBuilderExe(config.Paths.RuntimeExe) is not null;
+        var coreDir = RuntimeLibraryService.ResolveRuntimeBinDirectory(config.Paths.RuntimeExe);
+        var needsPack = (string.IsNullOrWhiteSpace(coreDir) || !File.Exists(Path.Combine(coreDir, "render.pack"))) &&
+                        RuntimeLaunchBuilder.TryFindPackerExe(config.Paths.RuntimeExe) is not null;
+        return needsExe || needsPack;
+    }
+
+    private async Task RunOobePackBuildAsync()
+    {
+        if (_vm is null) return;
+        ShowSubView(PreparePackView);
+        PackRetryBtn.Visibility = Visibility.Collapsed;
+        PackCancelBtn.Content = _vm.Loc.Get("CancelButton");
+        var vendor = RuntimeLaunchBuilder.ResolveGpuPackVendorTag(_snapshot?.GpuName).ToUpperInvariant();
+        var gpuLabel = _snapshot is not null ? $"{_snapshot.GpuName} ({vendor})" : vendor;
+        PackGpuTargetText.Text = _vm.Loc.IsChinese ? $"目标显卡：{gpuLabel}" : $"Target GPU: {gpuLabel}";
+        PackProgressBar.IsIndeterminate = true;
+        PackProgressBar.Value = 0;
+        PackStatusText.Text = _vm.Loc.IsChinese ? "正在准备核心运行文件..." : "Preparing core files...";
+
+        void OnVmProgress(object? s, System.ComponentModel.PropertyChangedEventArgs args)
+        {
+            if (args.PropertyName is nameof(MainViewModel.PackBuildPercent) or nameof(MainViewModel.PackBuildStatusText))
+            {
+                if (_vm.PackBuildPercent > 0)
+                {
+                    PackProgressBar.IsIndeterminate = false;
+                    PackProgressBar.Value = _vm.PackBuildPercent;
+                }
+                if (!string.IsNullOrWhiteSpace(_vm.PackBuildStatusText))
+                {
+                    PackStatusText.Text = _vm.PackBuildStatusText;
+                }
+            }
+        }
+
+        _vm.PropertyChanged += OnVmProgress;
+        try
+        {
+            var ok = await _vm.EnsureCoreAssetsBuiltAsync();
+            if (ok)
+            {
+                if (MigrationImportService.DetectExistingDittoState(_vm.Config, _snapshot).HasCompiledCache)
+                {
+                    FinishOobe(startCompile: false);
+                    return;
+                }
+                CompileSummaryText.Text = _cameFromImport
+                    ? _vm.Loc.Get("OobeCompileSummaryImported")
+                    : _vm.Loc.Get("OobeCompileSummaryFresh");
+                ShowSubView(CompilePromptView);
+            }
+            else
+            {
+                PackProgressBar.IsIndeterminate = false;
+                PackRetryBtn.Visibility = Visibility.Visible;
+                PackCancelBtn.Content = _vm.Loc.Get("OobeCompileLaterButton");
+                if (string.IsNullOrWhiteSpace(PackStatusText.Text))
+                {
+                    PackStatusText.Text = _vm.Loc.Get("OobePackFailed");
+                }
+            }
+        }
+        finally
+        {
+            _vm.PropertyChanged -= OnVmProgress;
+        }
+    }
+
+    private async void PackRetry_Click(object sender, RoutedEventArgs e) => await RunOobePackBuildAsync();
+
+    private void PackCancel_Click(object sender, RoutedEventArgs e)
+    {
+        if (_vm?.IsBuildingPack == true)
+        {
+            _vm.CancelPackBuild();
+            return;
+        }
+        FinishOobe(startCompile: false);
     }
 
     private void CompileNow_Click(object sender, RoutedEventArgs e) => FinishOobe(startCompile: true);

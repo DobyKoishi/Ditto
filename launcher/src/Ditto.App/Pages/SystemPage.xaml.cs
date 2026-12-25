@@ -82,6 +82,12 @@ public sealed partial class SystemPage : Page, ISearchTargetPage
             case nameof(MainViewModel.IsCompiling):
                 UpdateCompileButton();
                 break;
+            case nameof(MainViewModel.IsBuildingPack):
+            case nameof(MainViewModel.PackBuildPercent):
+            case nameof(MainViewModel.PackBuildStatusText):
+            case nameof(MainViewModel.HasRenderPack):
+                UpdatePackSection();
+                break;
         }
     }
 
@@ -111,6 +117,7 @@ public sealed partial class SystemPage : Page, ISearchTargetPage
             PrepareModeCombo.SelectedItem = prepOptions.FirstOrDefault(o => string.Equals(o.RawValue, _vm.Config.Launch.PrepareMode, StringComparison.OrdinalIgnoreCase)) ?? prepOptions[0];
 
             UpdateCompileButton();
+            UpdatePackSection();
 
             DStorageSlider.Value = Math.Clamp(_vm.Config.Launch.DStorageCacheGb, 0, 100);
             DStorageReadout.Text = $"{(int)DStorageSlider.Value} GB";
@@ -143,7 +150,42 @@ public sealed partial class SystemPage : Page, ISearchTargetPage
     {
         CompileActionBtn.Content = _vm.IsCompiling
             ? _vm.Loc.Get("LaunchCompiling")
-            : (_vm.RuntimeKind == RuntimeKind.Vodka ? _vm.Loc.Get("PrepareShadersButton") : _vm.Loc.Get("CompileButton"));
+            : _vm.Loc.Get("CompileButton");
+    }
+
+    private void UpdatePackSection()
+    {
+        var coreDir = RuntimeLibraryService.ResolveRuntimeBinDirectory(_vm.Config.Paths.RuntimeExe);
+        var packPath = string.IsNullOrWhiteSpace(coreDir) ? string.Empty : Path.Combine(coreDir, "render.pack");
+        var hasPack = !string.IsNullOrWhiteSpace(packPath) && File.Exists(packPath);
+        var hasPacker = _vm.CanBuildRenderPack;
+
+        if (_vm.IsBuildingPack)
+        {
+            PackProgressBar.Visibility = Visibility.Visible;
+            PackProgressBar.IsIndeterminate = _vm.PackBuildPercent <= 0;
+            PackProgressBar.Value = _vm.PackBuildPercent;
+            PackStatusText.Text = string.IsNullOrWhiteSpace(_vm.PackBuildStatusText)
+                ? _vm.Loc.Get("SystemPackBuilding")
+                : _vm.PackBuildStatusText;
+            PackActionBtn.Content = _vm.Loc.Get("CancelButton");
+            PackActionBtn.IsEnabled = true;
+            return;
+        }
+
+        PackProgressBar.Visibility = Visibility.Collapsed;
+        if (hasPack)
+        {
+            var mb = new FileInfo(packPath).Length / (1024.0 * 1024.0);
+            PackStatusText.Text = $"{_vm.Loc.Get("SystemPackStatusBuilt")} ({mb:0.0} MB)";
+            PackActionBtn.Content = _vm.Loc.Get("SystemPackRebuildButton");
+        }
+        else
+        {
+            PackStatusText.Text = _vm.Loc.Get("SystemPackStatusMissing");
+            PackActionBtn.Content = _vm.Loc.Get("SystemPackBuildButton");
+        }
+        PackActionBtn.IsEnabled = hasPacker;
     }
 
     private void RenderRuntimeLibraries()
@@ -177,7 +219,7 @@ public sealed partial class SystemPage : Page, ISearchTargetPage
                 Style = SettingControlFactory.GetStyle("DittoPrimaryTextStyle")
             });
 
-            if (!status.IsInstalled && spec.SupportsDirectDownload)
+            if (!status.IsInstalled)
             {
                 var badge = new Border
                 {
@@ -455,6 +497,12 @@ public sealed partial class SystemPage : Page, ISearchTargetPage
     {
         if (_vm.IsCompiling) _vm.CancelCompile();
         else await _vm.StartCompileAsync();
+    }
+
+    private async void PackAction_Click(object sender, RoutedEventArgs e)
+    {
+        if (_vm.IsBuildingPack) _vm.CancelPackBuild();
+        else await _vm.EnsureRenderPackBuiltAsync(forceRebuild: _vm.HasRenderPack);
     }
 
     private void CompileThreadsSlider_ValueChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)

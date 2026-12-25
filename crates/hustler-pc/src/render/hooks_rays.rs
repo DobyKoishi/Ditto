@@ -35,11 +35,16 @@ extern "system" fn memory(bytes: u64, of_heap: u8) -> u64 {
     let Some(s) = STATE.get() else { return 0 };
     let rays = &s.r.rays;
     if of_heap != 0 {
-        let at = if STRETCH.get() { rays.take_stretch(bytes) } else { rays.take(bytes) };
-        return at.unwrap_or_else(|| {
-            s.r.why("no memory for a structure");
-            0
-        });
+        let at = if STRETCH.get() { None } else { rays.take(bytes) };
+        // (The engine stops the game if it gets none here. Addresses alone will do: nothing is built there then, and rays hit nothing.)
+        return at
+            .or_else(|| {
+                if !STRETCH.get() {
+                    s.r.why("no memory for a structure");
+                }
+                rays.take_stretch(bytes)
+            })
+            .unwrap_or(0);
     }
     let at = original!(O_MEMORY, fn(u64, u8) -> u64, bytes, of_heap);
     if at == 0 || rays.piece(at, bytes) {
@@ -132,7 +137,7 @@ impl State {
         let rays = &self.r.rays;
         // SAFETY: the caller's.
         unsafe {
-            if entry == 0 || get::<u32>(entry) >> 9 & 1 == 0 || rays.holds(get(entry + 0x20)) {
+            if entry == 0 || get::<u32>(entry) >> 9 & 1 == 0 || rays.at(get(entry + 0x20)).is_some() {
                 return;
             }
             let record = get::<usize>(entry + 0x28);

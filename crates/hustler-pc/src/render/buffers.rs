@@ -118,6 +118,12 @@ struct Counts {
 /// The game's memory comes and goes in whole pages of ours, so a byte of each is enough. (Windows has a function that says it, but it goes over all
 /// the memory round the address that is of the same kind, a page at a time: up to a millisecond, and a hundred models can arrive in one frame.)
 fn readable(address: u64, len: u64) -> bool {
+    if len == 0 {
+        return true;
+    }
+    if usize::try_from(address).ok().zip(usize::try_from(len).ok()).is_some_and(|(a, n)| pieces::committed(a, n)) {
+        return true;
+    }
     let next = (address + 1).next_multiple_of(GRANULE);
     std::iter::once(address).chain((next..address + len).step_by(GRANULE as usize)).all(|at| files::copied(at, &mut [0]))
 }

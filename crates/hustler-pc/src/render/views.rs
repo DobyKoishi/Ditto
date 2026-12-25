@@ -538,10 +538,9 @@ impl Views {
             10 => (w[5], w[7]) = (1, 1),
             _ => w[5] = 1,
         }
-        for h in [&self.plain, &self.seen] {
-            // SAFETY: a view of nothing in our own heap.
-            unsafe { self.device.CreateShaderResourceView(None, Some(&as_desc::<D3D12_SHADER_RESOURCE_VIEW_DESC, 10>(&w)), h.at(slot)) };
-        }
+        // SAFETY: a view of nothing in our own heap; copy to shader-visible heap instead of calling Create*View twice.
+        unsafe { self.device.CreateShaderResourceView(None, Some(&as_desc::<D3D12_SHADER_RESOURCE_VIEW_DESC, 10>(&w)), self.plain.at(slot)) };
+        self.copy(slot, slot, 1);
     }
 
     fn raw(&self, slot: u32, buffer: &ID3D12Resource, first: u64, dwords: u32) {
@@ -553,10 +552,9 @@ impl Views {
                 Buffer: D3D12_BUFFER_SRV { FirstElement: first, NumElements: dwords, StructureByteStride: 0, Flags: D3D12_BUFFER_SRV_FLAG_RAW },
             },
         };
-        for h in [&self.plain, &self.seen] {
-            // SAFETY: a view of a live buffer in our own heap.
-            unsafe { self.device.CreateShaderResourceView(buffer, Some(&desc), h.at(slot)) };
-        }
+        // SAFETY: a view of a live buffer in our own heap; copy to shader-visible heap instead of calling Create*View twice.
+        unsafe { self.device.CreateShaderResourceView(buffer, Some(&desc), self.plain.at(slot)) };
+        self.copy(slot, slot, 1);
     }
 
     /// What programs and the recorder are told of the slot beside its view: the card's address of its bytes, the word with their short
@@ -663,41 +661,40 @@ impl Views {
             return false;
         }
         let count = u64::from(v.count).min(room / element) as u32;
-        for h in [&self.plain, &self.seen] {
-            // SAFETY: a view inside a live window, in our own heap.
-            unsafe {
-                if v.unordered {
-                    let desc = D3D12_UNORDERED_ACCESS_VIEW_DESC {
-                        Format: format,
-                        ViewDimension: D3D12_UAV_DIMENSION_BUFFER,
-                        Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
-                            Buffer: D3D12_BUFFER_UAV {
-                                FirstElement: at / element,
-                                NumElements: count,
-                                Flags: if raw { D3D12_BUFFER_UAV_FLAG_RAW } else { D3D12_BUFFER_UAV_FLAG_NONE },
-                                ..Default::default()
-                            },
+        // SAFETY: a view inside a live window, in our own heap; copy to shader-visible heap instead of calling Create*View twice.
+        unsafe {
+            if v.unordered {
+                let desc = D3D12_UNORDERED_ACCESS_VIEW_DESC {
+                    Format: format,
+                    ViewDimension: D3D12_UAV_DIMENSION_BUFFER,
+                    Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
+                        Buffer: D3D12_BUFFER_UAV {
+                            FirstElement: at / element,
+                            NumElements: count,
+                            Flags: if raw { D3D12_BUFFER_UAV_FLAG_RAW } else { D3D12_BUFFER_UAV_FLAG_NONE },
+                            ..Default::default()
                         },
-                    };
-                    self.device.CreateUnorderedAccessView(window, None, Some(&desc), h.at(slot));
-                } else {
-                    let desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
-                        Format: format,
-                        ViewDimension: D3D12_SRV_DIMENSION_BUFFER,
-                        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-                        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-                            Buffer: D3D12_BUFFER_SRV {
-                                FirstElement: at / element,
-                                NumElements: count,
-                                StructureByteStride: 0,
-                                Flags: if raw { D3D12_BUFFER_SRV_FLAG_RAW } else { D3D12_BUFFER_SRV_FLAG_NONE },
-                            },
+                    },
+                };
+                self.device.CreateUnorderedAccessView(window, None, Some(&desc), self.plain.at(slot));
+            } else {
+                let desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
+                    Format: format,
+                    ViewDimension: D3D12_SRV_DIMENSION_BUFFER,
+                    Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+                    Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
+                        Buffer: D3D12_BUFFER_SRV {
+                            FirstElement: at / element,
+                            NumElements: count,
+                            StructureByteStride: 0,
+                            Flags: if raw { D3D12_BUFFER_SRV_FLAG_RAW } else { D3D12_BUFFER_SRV_FLAG_NONE },
                         },
-                    };
-                    self.device.CreateShaderResourceView(window, Some(&desc), h.at(slot));
-                }
+                    },
+                };
+                self.device.CreateShaderResourceView(window, Some(&desc), self.plain.at(slot));
             }
         }
+        self.copy(slot, slot, 1);
         self.says(slot, self.space.va(v.address) + u64::from(v.shift), 0, v.shift, v.stride);
         true
     }
@@ -730,10 +727,9 @@ impl Views {
         } else {
             self.why_of("constants where none can be", || format!("slot {slot}: {size} bytes at {address:#x}"));
         }
-        for h in [&self.plain, &self.seen] {
-            // SAFETY: a view inside a live window (or of nothing), in our own heap.
-            unsafe { self.device.CreateConstantBufferView(Some(&desc), h.at(slot)) };
-        }
+        // SAFETY: a view inside a live window (or of nothing), in our own heap; copy to shader-visible heap instead of calling Create*View twice.
+        unsafe { self.device.CreateConstantBufferView(Some(&desc), self.plain.at(slot)) };
+        self.copy(slot, slot, 1);
         self.says(slot, va, short, 0, 0);
     }
 
@@ -799,18 +795,17 @@ impl Views {
     }
 
     fn texture(&self, slot: u32, resource: &ID3D12Resource, words: Option<&[u32; 10]>, unordered: bool) {
-        for h in [&self.plain, &self.seen] {
-            // SAFETY: a view of a live texture (the slot keeps it), in our own heap.
-            unsafe {
-                if unordered {
-                    let d = words.map(as_desc::<D3D12_UNORDERED_ACCESS_VIEW_DESC, 10>);
-                    self.device.CreateUnorderedAccessView(resource, None, d.as_ref().map(std::ptr::from_ref), h.at(slot));
-                } else {
-                    let d = words.map(as_desc::<D3D12_SHADER_RESOURCE_VIEW_DESC, 10>);
-                    self.device.CreateShaderResourceView(resource, d.as_ref().map(std::ptr::from_ref), h.at(slot));
-                }
+        // SAFETY: a view of a live texture (the slot keeps it), in our own heap; copy to shader-visible heap instead of calling Create*View twice.
+        unsafe {
+            if unordered {
+                let d = words.map(as_desc::<D3D12_UNORDERED_ACCESS_VIEW_DESC, 10>);
+                self.device.CreateUnorderedAccessView(resource, None, d.as_ref().map(std::ptr::from_ref), self.plain.at(slot));
+            } else {
+                let d = words.map(as_desc::<D3D12_SHADER_RESOURCE_VIEW_DESC, 10>);
+                self.device.CreateShaderResourceView(resource, d.as_ref().map(std::ptr::from_ref), self.plain.at(slot));
             }
         }
+        self.copy(slot, slot, 1);
         self.says(slot, 0, 0, 0, 0);
     }
 
@@ -1469,6 +1464,7 @@ impl Views {
         // (One the title writes itself may be written faster than it is brought. The next to come may have been read before the last write, the one
         // behind it was not: nobody waits for a third.)
         let there = |w: u8| w & COMING == 0 || w & WRITTEN != 0 && (w / CAME + COUNTED - first) % COUNTED >= 2;
+        self.files.first(slot);
         let came = self.files.wait(BRING, || there(waits.load(Acquire)));
         let took = began.elapsed().as_micros() as u64;
         let c = &self.counts;

@@ -96,14 +96,20 @@ public static class SystemHealthService
         string Missing() => isZh ? "缺失" : "Missing";
         string Optional() => isZh ? "可选" : "Optional";
 
-        // Runtime executable
+        // Runtime executable (or auto-build via bundled hustler_builder.exe)
         var exeExists = !string.IsNullOrWhiteSpace(config.Paths.RuntimeExe) && File.Exists(config.Paths.RuntimeExe);
+        var builderExe = RuntimeLaunchBuilder.TryFindCoreBuilderExe(config.Paths.RuntimeExe);
+        var canAutoBuild = builderExe is not null;
         list.Add(new HealthCheckItem(
             "runtime_exe",
             "check_runtime_exe",
-            exeExists ? "ok" : "error",
-            exeExists ? config.Paths.RuntimeExe : (isZh ? "未找到运行核心可执行文件" : "Missing runtime executable"),
-            exeExists ? null : "settings"));
+            exeExists ? "ok" : (canAutoBuild ? "warn" : "error"),
+            exeExists
+                ? config.Paths.RuntimeExe
+                : (canAutoBuild
+                    ? (isZh ? "就绪：选择游戏目录后点击启动会自动生成 hustler.exe" : "Ready: hustler.exe will be built automatically on launch")
+                    : (isZh ? "未找到运行核心可执行文件" : "Missing runtime executable")),
+            exeExists || canAutoBuild ? null : "settings"));
 
         // Game executable
         var gameExe = string.IsNullOrWhiteSpace(config.Paths.GameDir)
@@ -119,21 +125,32 @@ public static class SystemHealthService
                 : (isZh ? "未找到 game_scarlett_master.exe" : "game_scarlett_master.exe not found"),
             gameOk ? null : "settings"));
 
-        // Ditto Core render.pack and hustler_game.dll
-        if (exeExists && kind == RuntimeKind.Ditto)
+        // Ditto Core binaries (render.pack, render.pipelines, hustler_game.dll, hustler_builder.exe, ditto_packer.exe, D3D12Core.dll)
+        var coreDir = RuntimeLibraryService.ResolveRuntimeBinDirectory(config.Paths.RuntimeExe);
+        if (kind == RuntimeKind.Ditto || Directory.Exists(coreDir))
         {
-            var binDir = Path.GetDirectoryName(config.Paths.RuntimeExe) ?? string.Empty;
-            var hasPack = File.Exists(Path.Combine(binDir, "render.pack"));
-            var hasGameDll = File.Exists(Path.Combine(binDir, "hustler_game.dll"));
+            var hasPack = File.Exists(Path.Combine(coreDir, "render.pack"));
+            var hasPipelines = File.Exists(Path.Combine(coreDir, "render.pipelines"));
+            var hasPipelinesGz = File.Exists(Path.Combine(coreDir, "render.pipelines.gz"));
+            var hasGameDll = File.Exists(Path.Combine(coreDir, "hustler_game.dll"));
+            var hasD3D12 = File.Exists(Path.Combine(coreDir, "D3D12", "D3D12Core.dll"));
+            var hasBuilder = builderExe is not null;
+            var hasPacker = RuntimeLaunchBuilder.TryFindPackerExe(config.Paths.RuntimeExe) is not null;
+            var allCore = hasPack && hasGameDll && hasD3D12;
+            var packLabel = hasPack
+                ? Ok()
+                : (hasPacker ? (isZh ? "待生成" : "Ready to build") : Missing());
+            var pipeLabel = hasPipelines
+                ? Ok()
+                : (hasPipelinesGz ? (isZh ? "待解压" : "Ready to extract") : Optional());
             list.Add(new HealthCheckItem(
                 "core_binaries",
                 "check_core_binaries",
-                hasPack && hasGameDll ? "ok" : "warn",
-                $"render.pack: {(hasPack ? Ok() : Missing())}, hustler_game.dll: {(hasGameDll ? Ok() : Missing())}"));
+                allCore ? "ok" : "warn",
+                $"render.pack: {packLabel}  |  render.pipelines: {pipeLabel}\nhustler_game.dll: {(hasGameDll ? Ok() : Missing())}  |  D3D12Core.dll: {(hasD3D12 ? Ok() : Missing())}\nhustler_builder.exe: {(hasBuilder ? Ok() : Optional())}  |  ditto_packer.exe: {(hasPacker ? Ok() : Optional())}"));
         }
 
         // Upscaling and Frame Generation DLLs (shared detection via RuntimeLibraryService)
-        if (exeExists)
         {
             var statuses = RuntimeLibraryService.InspectAll(config.Paths.RuntimeExe);
             var hasDlss = RuntimeLibraryService.HasFile(config.Paths.RuntimeExe, "dlss", "nvngx_dlss.dll");

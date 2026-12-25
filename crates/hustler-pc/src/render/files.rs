@@ -27,7 +27,7 @@ use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows::Win32::System::Threading::GetCurrentProcess;
 
 use super::fast::Map;
-use super::files_card::{Card, Done, Job, Made, Tex, Upload, Worker};
+use super::files_card::{Card, Done, Job, Made, Tex, Upload, Worker, to_the_front};
 use super::files_tiles::{self as tiles, Key, Read, Rows};
 use super::handles::{self, Content, CpuImage, HANDLE, Kind, Loaded, Range};
 
@@ -240,8 +240,9 @@ struct Store {
 }
 
 impl Store {
+    /// (One the card would not have is nobody else's: whoever asks next reads it, and has it made anew.)
     fn find(&mut self, name: Name, key: &Key) -> Option<Arc<Tex>> {
-        let s = self.named.get_mut(&name).filter(|s| s.key == *key)?;
+        let s = self.named.get_mut(&name).filter(|s| s.key == *key && !s.tex.refused())?;
         if s.users == 0 {
             self.kept.remove(&s.since);
             self.kept_bytes -= s.bytes;
@@ -268,6 +269,10 @@ impl Store {
         let Some(s) = self.named.get_mut(&name).filter(|s| Arc::ptr_eq(&s.tex, tex)) else { return };
         s.users -= 1;
         if s.users == 0 {
+            if s.tex.refused() {
+                self.named.remove(&name);
+                return;
+            }
             self.times += 1;
             (s.since, s.bytes) = (self.times, tex.bytes());
             self.kept.insert(s.since, name);
@@ -735,7 +740,8 @@ impl Files {
             }
         } else {
             let (mips, slices, volume) = (l.desc.mips, tiles::slices(&l), tiles::volume(&l));
-            let before = r.latest.as_ref().map(|t| t.held);
+            // (Out of one the card would not have nothing can be taken over.)
+            let before = r.latest.as_ref().filter(|t| !t.refused()).map(|t| t.held);
             let shrinks = c.new.0 == c.new.1;
             // Levels it counts on that never came, or none of those it brings.
             let lacks = c.new.1 < mips && before.is_none_or(|first| first > c.new.1);
@@ -1263,6 +1269,36 @@ impl Files {
         }
         let tex = self.books().get(handle)?.shown.clone()?;
         shown(&tex, words)
+    }
+
+    /// Work waits for what is on its way to a slot: that goes before everything else.
+    ///
+    /// Lock ordering: collect matching handles under `self.books`, drop `self.books`, then reorder
+    /// `self.loads.0` and `self.card.jobs` so no lock inversion is possible with worker threads.
+    pub(crate) fn first(&self, slot: u32) {
+        let handles: Vec<u64> = {
+            let books = self.books();
+            books
+                .all
+                .iter()
+                .enumerate()
+                .filter_map(|(n, (generation, r))| {
+                    let r = r.as_deref()?;
+                    r.slots.contains_key(&slot).then(|| handles::handle_of(n as u32, *generation))
+                })
+                .collect()
+        };
+        if handles.is_empty() {
+            return;
+        }
+        let moved = {
+            let mut loads = lock(&self.loads.0);
+            to_the_front(&mut loads, |l| handles.contains(&l.handle))
+        };
+        if moved > 0 {
+            self.loads.1.notify_all();
+        }
+        self.card.first(&mut |h| handles.contains(&h));
     }
 
     /// Waits until something is so that textures which arrive make so. Whether it is.

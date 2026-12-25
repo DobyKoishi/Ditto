@@ -136,6 +136,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private bool _isCheckingUpdates;
     private bool _isDownloadingUpdate;
     private double _updateDownloadPercent;
+    private CancellationTokenSource? _packBuildCts;
+    private bool _isBuildingPack;
+    private double _packBuildPercent;
+    private string _packBuildStatusText = string.Empty;
 
     public MainViewModel()
     {
@@ -210,14 +214,19 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public string RuntimeBadgeText => RuntimeKind switch
     {
         RuntimeKind.Ditto => Loc.Get("RuntimeDitto"),
-        RuntimeKind.Vodka => Loc.Get("RuntimeVodka"),
         _ => Loc.Get("RuntimeUnknown")
     };
 
-    public bool PathsConfigured =>
-        !string.IsNullOrWhiteSpace(Config.Paths.RuntimeExe) && File.Exists(Config.Paths.RuntimeExe) &&
+    public bool CanAutoBuildCore =>
         !string.IsNullOrWhiteSpace(Config.Paths.GameDir) &&
-        File.Exists(Path.Combine(Config.Paths.GameDir, RuntimeLaunchBuilder.GameExecutableName));
+        File.Exists(Path.Combine(Config.Paths.GameDir, RuntimeLaunchBuilder.GameExecutableName)) &&
+        RuntimeLaunchBuilder.TryFindCoreBuilderExe(Config.Paths.RuntimeExe) is not null;
+
+    public bool PathsConfigured =>
+        !string.IsNullOrWhiteSpace(Config.Paths.GameDir) &&
+        File.Exists(Path.Combine(Config.Paths.GameDir, RuntimeLaunchBuilder.GameExecutableName)) &&
+        ((!string.IsNullOrWhiteSpace(Config.Paths.RuntimeExe) && File.Exists(Config.Paths.RuntimeExe)) ||
+         RuntimeLaunchBuilder.TryFindCoreBuilderExe(Config.Paths.RuntimeExe) is not null);
 
     public string ConsoleProfile
     {
@@ -261,6 +270,18 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public bool IsGameRunning { get => _isGameRunning; private set { _isGameRunning = value; Notify(); Notify(nameof(GameStateLabel)); } }
     public bool IsCompiling { get => _isCompiling; private set { _isCompiling = value; Notify(); Notify(nameof(GameStateLabel)); } }
     public bool IsBusySystem { get => _isBusySystem; private set { _isBusySystem = value; Notify(); } }
+    public bool IsBuildingPack { get => _isBuildingPack; private set { _isBuildingPack = value; Notify(); Notify(nameof(HasRenderPack)); Notify(nameof(CanBuildRenderPack)); } }
+    public double PackBuildPercent { get => _packBuildPercent; private set { _packBuildPercent = value; Notify(); } }
+    public string PackBuildStatusText { get => _packBuildStatusText; private set { _packBuildStatusText = value; Notify(); } }
+    public bool HasRenderPack
+    {
+        get
+        {
+            var coreDir = RuntimeLibraryService.ResolveRuntimeBinDirectory(Config.Paths.RuntimeExe);
+            return !string.IsNullOrWhiteSpace(coreDir) && File.Exists(Path.Combine(coreDir, "render.pack"));
+        }
+    }
+    public bool CanBuildRenderPack => RuntimeLaunchBuilder.TryFindPackerExe(Config.Paths.RuntimeExe) is not null;
 
     public string GameStateLabel =>
         IsGameRunning ? Loc.Get("StatusRunning")
@@ -650,13 +671,196 @@ public sealed class MainViewModel : INotifyPropertyChanged
         return RuntimeLaunchBuilder.FormatCommandPreview(psi);
     }
 
-    public Task LaunchGameAsync()
+    public async Task<bool> EnsureCoreProgramBuiltAsync(CancellationToken ct = default)
+    {
+        if (!string.IsNullOrWhiteSpace(Config.Paths.RuntimeExe) && File.Exists(Config.Paths.RuntimeExe))
+        {
+            return true;
+        }
+
+        if (string.IsNullOrWhiteSpace(Config.Paths.GameDir) ||
+            !File.Exists(Path.Combine(Config.Paths.GameDir, RuntimeLaunchBuilder.GameExecutableName)))
+        {
+            ShowStatus(Loc.HomeMissingPathsBanner, "Warning");
+            return false;
+        }
+
+        var builder = RuntimeLaunchBuilder.TryFindCoreBuilderExe(Config.Paths.RuntimeExe);
+        if (builder is null)
+        {
+            ShowStatus(Loc.Get("RtConfigurePathFirst"), "Warning");
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(Config.Paths.RuntimeExe))
+        {
+            var bundledCore = RuntimeLaunchBuilder.GetBundledCoreDirectory();
+            Config.Paths.RuntimeExe = Path.Combine(bundledCore, "hustler.exe");
+            SaveConfig();
+        }
+
+        ShowStatus(Loc.IsChinese ? "正在根据你的游戏文件生成 hustler.exe..." : "Building hustler.exe from your game files...", "Informational");
+        var (ok, output) = await RuntimeLaunchBuilder.BuildCoreExecutableAsync(Config.Paths.GameDir, Config.Paths.RuntimeExe, ct);
+        if (ok)
+        {
+            Notify(nameof(PathsConfigured));
+            Notify(nameof(RuntimeKind));
+            RefreshRuntimeLibraries();
+            _ = RefreshSystemAsync();
+            ShowStatus(Loc.IsChinese ? "hustler.exe 已生成" : "hustler.exe built successfully", "Success");
+            return true;
+        }
+
+        ShowStatus((Loc.IsChinese ? "生成 hustler.exe 失败：" : "Failed to build hustler.exe: ") + output, "Error");
+        return false;
+    }
+
+    public void CancelPackBuild()
+    {
+        try
+        {
+            _packBuildCts?.Cancel();
+        }
+        catch { }
+    }
+
+    public async Task<bool> EnsureRenderPackBuiltAsync(bool forceRebuild = false, CancellationToken ct = default)
+    {
+        var coreDir = RuntimeLibraryService.ResolveRuntimeBinDirectory(Config.Paths.RuntimeExe);
+        if (string.IsNullOrWhiteSpace(coreDir))
+        {
+            coreDir = RuntimeLaunchBuilder.GetBundledCoreDirectory();
+        }
+
+        if (!string.IsNullOrWhiteSpace(coreDir))
+        {
+            Directory.CreateDirectory(coreDir);
+            try { await RuntimeLaunchBuilder.EnsurePipelinesFileExtractedAsync(coreDir, ct); }
+            catch (Exception ex) { ShowStatus(ex.Message, "Warning"); }
+        }
+
+        var packPath = Path.Combine(coreDir, "render.pack");
+        if (!forceRebuild && File.Exists(packPath))
+        {
+            Notify(nameof(HasRenderPack));
+            return true;
+        }
+
+        var packerExe = RuntimeLaunchBuilder.TryFindPackerExe(Config.Paths.RuntimeExe);
+        if (packerExe is null)
+        {
+            if (File.Exists(packPath)) return true;
+            ShowStatus(Loc.Get("SystemPackStatusMissing"), "Warning");
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(Config.Paths.GameDir) ||
+            !File.Exists(Path.Combine(Config.Paths.GameDir, RuntimeLaunchBuilder.GameExecutableName)))
+        {
+            ShowStatus(Loc.HomeMissingPathsBanner, "Warning");
+            return false;
+        }
+
+        if (IsBuildingPack) return false;
+
+        _packBuildCts?.Dispose();
+        _packBuildCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var linkedCt = _packBuildCts.Token;
+
+        IsBuildingPack = true;
+        PackBuildPercent = 0;
+        PackBuildStatusText = Loc.IsChinese ? "正在扫描游戏着色器..." : "Scanning game shaders...";
+
+        try
+        {
+            var threads = Math.Max(1, Environment.ProcessorCount - 1);
+            var gpuName = SystemSnapshot?.GpuName;
+            var (ok, output) = await RuntimeLaunchBuilder.BuildRenderPackAsync(
+                Config.Paths.GameDir,
+                packPath,
+                gpuName,
+                threads,
+                (done, total, line) =>
+                {
+                    RunOnUi(() =>
+                    {
+                        if (done >= 0 && total > 0)
+                        {
+                            PackBuildPercent = Math.Clamp(100.0 * done / total, 0, 100);
+                            PackBuildStatusText = Loc.IsChinese
+                                ? $"正在生成 render.pack：{done:N0} / {total:N0} ({PackBuildPercent:0}%)"
+                                : $"Building render.pack: {done:N0} / {total:N0} ({PackBuildPercent:0}%)";
+                        }
+                        else if (!string.IsNullOrWhiteSpace(line))
+                        {
+                            PackBuildStatusText = line;
+                        }
+                    });
+                },
+                linkedCt);
+
+            if (ok)
+            {
+                PackBuildPercent = 100;
+                PackBuildStatusText = Loc.Get("OobePackReady");
+                Notify(nameof(HasRenderPack));
+                _ = RefreshSystemAsync();
+                ShowStatus(Loc.Get("SystemPackDone"), "Success");
+                return true;
+            }
+
+            var err = $"{Loc.Get("SystemPackFailed")}: {output}";
+            PackBuildStatusText = err;
+            ShowStatus(err, "Error");
+            return false;
+        }
+        catch (OperationCanceledException)
+        {
+            PackBuildStatusText = Loc.Get("SystemPackCancelled");
+            ShowStatus(Loc.Get("SystemPackCancelled"), "Informational");
+            return false;
+        }
+        catch (Exception ex)
+        {
+            var err = $"{Loc.Get("SystemPackFailed")}: {ex.Message}";
+            PackBuildStatusText = err;
+            ShowStatus(err, "Error");
+            return false;
+        }
+        finally
+        {
+            IsBuildingPack = false;
+            _packBuildCts?.Dispose();
+            _packBuildCts = null;
+            Notify(nameof(HasRenderPack));
+        }
+    }
+
+    public async Task<bool> EnsureCoreAssetsBuiltAsync(CancellationToken ct = default)
+    {
+        var coreDir = RuntimeLibraryService.ResolveRuntimeBinDirectory(Config.Paths.RuntimeExe);
+        if (!string.IsNullOrWhiteSpace(coreDir) && Directory.Exists(coreDir))
+        {
+            try { await RuntimeLaunchBuilder.EnsurePipelinesFileExtractedAsync(coreDir, ct); }
+            catch (Exception ex) { ShowStatus(ex.Message, "Warning"); }
+        }
+
+        if (!await EnsureCoreProgramBuiltAsync(ct)) return false;
+        return await EnsureRenderPackBuiltAsync(forceRebuild: false, ct);
+    }
+
+    public async Task RebuildRenderPackAsync() =>
+        await EnsureRenderPackBuiltAsync(forceRebuild: true);
+
+    public async Task LaunchGameAsync()
     {
         if (IsGameRunning || !PathsConfigured)
         {
             if (!PathsConfigured) ShowStatus(Loc.HomeMissingPathsBanner, "Warning");
-            return Task.CompletedTask;
+            return;
         }
+
+        if (!await EnsureCoreAssetsBuiltAsync()) return;
 
         try
         {
@@ -707,8 +911,6 @@ public sealed class MainViewModel : INotifyPropertyChanged
             IsGameRunning = false;
             ShowStatus(ex.Message, "Error");
         }
-
-        return Task.CompletedTask;
     }
 
     public void StopGame()
@@ -736,6 +938,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
             if (!PathsConfigured) ShowStatus(Loc.HomeMissingPathsBanner, "Warning");
             return;
         }
+
+        if (!await EnsureCoreAssetsBuiltAsync()) return;
 
         try
         {
@@ -1087,11 +1291,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public async Task DownloadRuntimeLibraryAsync(string libraryId)
     {
         if (IsDownloadingRuntime) return;
-        if (string.IsNullOrWhiteSpace(Config.Paths.RuntimeExe) || !File.Exists(Config.Paths.RuntimeExe))
-        {
-            ShowStatus(Loc.Get("RtConfigurePathFirst"), "Warning");
-            return;
-        }
+        var targetRuntimeExe = !string.IsNullOrWhiteSpace(Config.Paths.RuntimeExe)
+            ? Config.Paths.RuntimeExe
+            : Path.Combine(RuntimeLaunchBuilder.GetBundledCoreDirectory(), "hustler.exe");
 
         _downloadCts = new CancellationTokenSource();
         ActiveDownloadLibraryId = libraryId;
@@ -1119,7 +1321,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
         try
         {
-            await RuntimeLibraryService.DownloadAndInstallAsync(libraryId, Config.Paths.RuntimeExe, progress, _downloadCts.Token);
+            await RuntimeLibraryService.DownloadAndInstallAsync(libraryId, targetRuntimeExe, progress, _downloadCts.Token);
             RefreshRuntimeLibraries();
             await RefreshSystemAsync();
             var spec = RuntimeLibraryService.Catalog.FirstOrDefault(s => s.Id == libraryId);

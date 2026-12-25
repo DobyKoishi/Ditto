@@ -3,7 +3,6 @@ namespace Ditto.Core.Models;
 public enum RuntimeKind
 {
     Ditto,
-    Vodka,
     Unknown
 }
 

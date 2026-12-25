@@ -343,6 +343,71 @@
                     </Border>
                 </Grid>
 
+                <!-- Sub-view C2: Build hustler.exe & local render.pack -->
+                <Grid x:Name="PreparePackView" Grid.Row="0" Visibility="Collapsed" VerticalAlignment="Center">
+                    <Border Background="#CC1B1013" BorderBrush="#38FFFFFF" BorderThickness="1" CornerRadius="14" Padding="32" MaxWidth="580" HorizontalAlignment="Stretch">
+                        <StackPanel Spacing="16" HorizontalAlignment="Stretch">
+                            <FontIcon Glyph="&#xE9F5;" FontSize="26" Foreground="#FF8F98" HorizontalAlignment="Center" />
+
+                            <TextBlock
+                                x:Name="PackTitleText"
+                                FontSize="24"
+                                FontWeight="SemiBold"
+                                Foreground="#FFFFFF"
+                                TextAlignment="Center"
+                                HorizontalAlignment="Center" />
+
+                            <TextBlock
+                                x:Name="PackBodyText"
+                                FontSize="13"
+                                Foreground="#DECED1"
+                                TextAlignment="Center"
+                                TextWrapping="Wrap" />
+
+                            <TextBlock
+                                x:Name="PackGpuTargetText"
+                                FontSize="12"
+                                FontWeight="SemiBold"
+                                Foreground="#FF8F98"
+                                TextAlignment="Center"
+                                TextWrapping="Wrap" />
+
+                            <ProgressBar
+                                x:Name="PackProgressBar"
+                                Minimum="0"
+                                Maximum="100"
+                                Height="6"
+                                Foreground="#C81E2B"
+                                Background="#33FFFFFF" />
+
+                            <TextBlock
+                                x:Name="PackStatusText"
+                                FontSize="12"
+                                Foreground="#E6C7CB"
+                                TextAlignment="Center"
+                                TextWrapping="Wrap" />
+
+                            <StackPanel Spacing="10" Margin="0,4,0,0">
+                                <Button
+                                    x:Name="PackRetryBtn"
+                                    Style="{StaticResource DittoAccentButtonStyle}"
+                                    HorizontalAlignment="Stretch"
+                                    Height="40"
+                                    Visibility="Collapsed"
+                                    Click="PackRetry_Click" />
+                                <Button
+                                    x:Name="PackCancelBtn"
+                                    HorizontalAlignment="Stretch"
+                                    Height="38"
+                                    Background="#22FFFFFF"
+                                    BorderBrush="#38FFFFFF"
+                                    Foreground="#FFFFFF"
+                                    Click="PackCancel_Click" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
                 <!-- Sub-view D: Pipeline & Shader Compile Prompt (skipped automatically when cache exists) -->
                 <Grid x:Name="CompilePromptView" Grid.Row="0" Visibility="Collapsed" VerticalAlignment="Center">
                     <Border Background="#CC1B1013" BorderBrush="#38FFFFFF" BorderThickness="1" CornerRadius="14" Padding="32" MaxWidth="560" HorizontalAlignment="Center">

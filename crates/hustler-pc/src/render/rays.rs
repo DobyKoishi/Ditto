@@ -25,6 +25,7 @@ use windows::core::{Interface, w};
 use super::fast::Sum;
 use super::field::{ALIGN, Field};
 use super::mapper::Mapper;
+use super::numbers::{self, Numbers};
 use super::views::Mapped;
 use crate::d3d::err;
 use crate::title::get;
@@ -307,6 +308,8 @@ pub(crate) struct Counts {
 pub(crate) struct Rays {
     device: ID3D12Device5,
     structures: Field,
+    /// The structures' addresses, reserved in the program so streamed game memory never collides with them.
+    _numbers: Option<Numbers>,
     /// Where the triangles of a structure's geometry are kept, and for one of instances where each instance's are.
     pool: Field,
     /// For every [`ALIGN`] bytes of the structures' memory: where in the pool the triangles of the one that begins there are.
@@ -442,7 +445,12 @@ impl Rays {
             };
             (queue, signature.clone(), [make(CODE[0])?, make(CODE[1])?, make(CODE[2])?, make(CODE[3])?])
         };
-        let structures = Field::new(device, mapper, SPAN, true)?;
+        let (structures, numbers) = numbers::apart(SPAN, || Field::new(device, mapper, SPAN, true), |field| field.va)?;
+        tracing::info!(
+            "PC renderer: structures for rays lie at {:#x} on, where the game {}",
+            structures.va,
+            if numbers.is_some() { "gets no memory" } else { "may have some" }
+        );
         let pool = Field::new(device, mapper, POOL, false)?;
         let places = Mapped::new(device, SPAN / ALIGN * 4)?;
         // SAFETY: the whole mapping, which is ours.
@@ -458,6 +466,7 @@ impl Rays {
             on: std::env::var("LARP_PC_RENDER_RAYS").is_ok_and(|v| v.trim() == "0").not(),
             not_again: if of_nvidia(device) { ALLOW_COMPACTION } else { 0 },
             structures,
+            _numbers: numbers,
             pool,
             places,
             taken: RwLock::default(),

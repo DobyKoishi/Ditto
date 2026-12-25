@@ -507,6 +507,19 @@ public static class StringsZhCn
         ["OobeCompileSummaryImported"] = "数据已独立复制到 Ditto 目录，接下来需要编译新管线与着色器。",
         ["OobeCompileSummaryFresh"] = "配置已保存，建议立即编译管线与着色器以确保首次运行流畅。",
         ["OobeCompileNowButton"] = "立即编译并进入 Ditto",
-        ["OobeCompileLaterButton"] = "先进入 Ditto（稍后编译）"
+        ["OobeCompileLaterButton"] = "先进入 Ditto（稍后编译）",
+        ["OobePackTitle"] = "正在准备着色器包",
+        ["OobePackBody"] = "Ditto 会直接从你的游戏文件中在本机一次性生成 render.pack。随时可取消并在下次断点续传。",
+        ["OobePackReady"] = "着色器包已就绪。",
+        ["OobePackFailed"] = "着色器包生成失败。",
+        ["OobePackRetryButton"] = "重试",
+        ["SystemPackBuildButton"] = "生成着色器包",
+        ["SystemPackRebuildButton"] = "重新生成着色器包",
+        ["SystemPackStatusBuilt"] = "着色器包已就绪",
+        ["SystemPackStatusMissing"] = "尚未生成着色器包",
+        ["SystemPackBuilding"] = "正在生成 render.pack",
+        ["SystemPackDone"] = "render.pack 生成完成",
+        ["SystemPackCancelled"] = "已暂停生成着色器包（下次可继续）",
+        ["SystemPackFailed"] = "生成 render.pack 失败"
     };
 }

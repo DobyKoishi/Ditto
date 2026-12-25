@@ -25,7 +25,7 @@ public sealed record UpdateCheckResult(
 
 public static class UpdateCheckService
 {
-    public const string CurrentVersion = "0.5.0";
+    public const string CurrentVersion = "0.7.0";
     public const string DefaultRepoSlug = "DobyKoishi/Ditto";
 
     private static readonly HttpClient Http = CreateClient();

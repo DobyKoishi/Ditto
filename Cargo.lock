@@ -68,6 +68,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "darner-archive"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "darner-shader",
+ "memchr",
+ "zlib-rs",
+]
+
+[[package]]
+name = "darner-pack"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "darner-archive",
+ "darner-shader",
+]
+
+[[package]]
+name = "darner-shader"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "larp-tracy",
+ "thiserror",
+ "windows",
+ "windows-sys",
+ "zlib-rs",
+]
+
+[[package]]
 name = "fast-bcpack"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

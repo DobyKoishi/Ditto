@@ -129,14 +129,22 @@ public static class RuntimeLibraryService
     public static IReadOnlyList<RuntimeLibraryStatus> InspectAll(string? runtimeExePath) =>
         Catalog.Select(spec => Inspect(spec, runtimeExePath)).ToList();
 
+    public static string ResolveRuntimeBinDirectory(string? runtimeExePath)
+    {
+        if (!string.IsNullOrWhiteSpace(runtimeExePath))
+        {
+            var dir = Path.GetDirectoryName(runtimeExePath);
+            if (!string.IsNullOrEmpty(dir)) return dir;
+        }
+        return RuntimeLaunchBuilder.GetBundledCoreDirectory();
+    }
+
     public static RuntimeLibraryStatus Inspect(RuntimeLibrarySpec spec, string? runtimeExePath)
     {
-        var binDir = !string.IsNullOrWhiteSpace(runtimeExePath)
-            ? (Path.GetDirectoryName(runtimeExePath) ?? string.Empty)
-            : string.Empty;
+        var binDir = ResolveRuntimeBinDirectory(runtimeExePath);
         var rootDir = !string.IsNullOrWhiteSpace(runtimeExePath)
             ? RuntimeLaunchBuilder.GetRuntimeRoot(runtimeExePath)
-            : string.Empty;
+            : AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
         var targetDir = !string.IsNullOrWhiteSpace(binDir)
             ? Path.Combine(binDir, spec.SubFolder)
             : string.Empty;
@@ -270,17 +278,12 @@ public static class RuntimeLibraryService
 
     public static async Task DownloadAndInstallAsync(
         string libraryId,
-        string runtimeExePath,
+        string? runtimeExePath,
         IProgress<RuntimeDownloadProgress>? progress = null,
         CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(runtimeExePath))
-        {
-            throw new InvalidOperationException("Runtime executable path is not configured.");
-        }
-
-        var binDir = Path.GetDirectoryName(runtimeExePath)
-            ?? throw new InvalidOperationException("Could not determine runtime bin directory.");
+        var binDir = ResolveRuntimeBinDirectory(runtimeExePath);
+        Directory.CreateDirectory(binDir);
 
         switch (libraryId.ToLowerInvariant())
         {

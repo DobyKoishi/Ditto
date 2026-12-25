@@ -137,8 +137,10 @@ public sealed class CoreTests
             CustomEnvVars = new Dictionary<string, string> { ["LARP_HITCH_MS"] = "100" }
         };
 
-        Assert.Equal(RuntimeKind.Ditto, RuntimeLaunchBuilder.DetectRuntimeKind(@"D:\Games\GTA VI\Ditto\bin\ditto-core.exe"));
-        Assert.Equal(RuntimeKind.Ditto, RuntimeLaunchBuilder.DetectRuntimeKind(@"D:\Games\GTA VI\hustler-by-cointoss\bin\hustler.exe"));
+        Assert.Equal(RuntimeKind.Ditto, RuntimeLaunchBuilder.DetectRuntimeKind(@"D:\Ditto\core\hustler.exe"));
+        Assert.Equal(RuntimeKind.Ditto, RuntimeLaunchBuilder.DetectRuntimeKind(@"D:\Ditto\bin\ditto-core.exe"));
+        Assert.Equal(@"D:\Ditto", RuntimeLaunchBuilder.GetRuntimeRoot(@"D:\Ditto\core\hustler.exe"));
+        Assert.Equal(@"D:\Ditto", RuntimeLaunchBuilder.GetRuntimeRoot(@"D:\Ditto\bin\hustler.exe"));
 
         var settings = new Dictionary<string, string> { ["resolution"] = "2560x1440", ["frame_rate"] = "60", ["display_mode"] = "borderless" };
         var play = RuntimeLaunchBuilder.BuildPlayStartInfo(dittoCore, settings);
@@ -149,26 +151,10 @@ public sealed class CoreTests
         var compile = RuntimeLaunchBuilder.BuildCompileStartInfo(dittoCore);
         Assert.Equal("8", compile.Environment["LARP_PC_RENDER_COMPILE"]);
 
-        var vodka = new LauncherConfig
-        {
-            Paths = new LauncherPaths
-            {
-                RuntimeExe = @"D:\Games\GTA VI\vodka-win64\vodka.exe",
-                GameDir = @"D:\Games\GTA VI\game",
-                DataDir = @"D:\Games\GTA VI\vodka-win64\data",
-                CacheDir = @"D:\Games\GTA VI\vodka-win64\cache"
-            },
-            Launch = new LaunchOptions { PrepareMode = "balanced", ConsoleProfile = "series-s" }
-        };
-
-        var vPlay = RuntimeLaunchBuilder.BuildPlayStartInfo(vodka, settings);
-        Assert.Equal("run", vPlay.ArgumentList[0]);
-        Assert.Contains("--console", vPlay.ArgumentList);
-        Assert.Contains("series-s", vPlay.ArgumentList);
-
-        var vPrep = RuntimeLaunchBuilder.BuildCompileStartInfo(vodka);
-        Assert.Equal("prepare-shaders", vPrep.ArgumentList[0]);
-        Assert.Contains("balanced", vPrep.ArgumentList);
+        // RuntimeLibraryService resolves a valid target directory even before hustler.exe is built.
+        var statuses = RuntimeLibraryService.InspectAll(@"D:\Ditto\core\hustler.exe");
+        Assert.NotEmpty(statuses);
+        Assert.EndsWith(@"core\dlss", statuses.First(s => s.Spec.Id == "dlss").TargetDirectory, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -655,6 +641,47 @@ public sealed class CoreTests
         finally
         {
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void RuntimeLaunchBuilder_ResolvesGpuPackVendorArgs()
+    {
+        Assert.Null(RuntimeLaunchBuilder.ResolveGpuPackVendorArg("NVIDIA GeForce RTX 4070 SUPER"));
+        Assert.Equal("nvidia", RuntimeLaunchBuilder.ResolveGpuPackVendorTag("NVIDIA GeForce RTX 4070 SUPER"));
+        Assert.Equal("--amd", RuntimeLaunchBuilder.ResolveGpuPackVendorArg("AMD Radeon RX 7900 XTX"));
+        Assert.Equal("amd", RuntimeLaunchBuilder.ResolveGpuPackVendorTag("AMD Radeon RX 7900 XTX"));
+        Assert.Equal("--other", RuntimeLaunchBuilder.ResolveGpuPackVendorArg("Intel Arc B580"));
+        Assert.Equal("other", RuntimeLaunchBuilder.ResolveGpuPackVendorTag("Intel Arc B580"));
+        Assert.Null(RuntimeLaunchBuilder.ResolveGpuPackVendorArg(null));
+    }
+
+    [Fact]
+    public async Task RuntimeLaunchBuilder_ExtractsRenderPipelinesGzAtomically()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "ditto-gz-test-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(dir);
+            var payload = System.Text.Encoding.ASCII.GetBytes("VICPSOS1-test-payload-1234567890");
+            var gzPath = Path.Combine(dir, "render.pipelines.gz");
+            await using (var fs = File.Create(gzPath))
+            await using (var gz = new System.IO.Compression.GZipStream(fs, System.IO.Compression.CompressionLevel.Optimal))
+            {
+                await gz.WriteAsync(payload);
+            }
+
+            var ok = await RuntimeLaunchBuilder.EnsurePipelinesFileExtractedAsync(dir);
+            Assert.True(ok);
+            Assert.Equal(payload, await File.ReadAllBytesAsync(Path.Combine(dir, "render.pipelines")));
+            Assert.False(File.Exists(Path.Combine(dir, "render.pipelines.tmp")));
+
+            // Idempotent when already extracted
+            Assert.True(await RuntimeLaunchBuilder.EnsurePipelinesFileExtractedAsync(dir));
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
         }
     }
 }

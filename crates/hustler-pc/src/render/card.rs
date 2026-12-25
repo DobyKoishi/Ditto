@@ -134,6 +134,12 @@ pub(super) fn memory_used() -> Option<[u64; 2]> {
 /// So much of what Windows gives us is left free, or the card's memory is short.
 const SHORT: u64 = 1536 << 20;
 static IS_SHORT: AtomicBool = AtomicBool::new(false);
+/// Whether the active graphics adapter is AMD (`VendorId == 0x1002`).
+static IS_AMD: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn radeon() -> bool {
+    IS_AMD.load(Relaxed)
+}
 
 /// A frame ended: whether the card's memory is short is looked at anew.
 pub(super) fn look() {
@@ -333,6 +339,7 @@ pub(super) fn make() -> Result<(), String> {
         }
         tracing::info!("PC renderer: the card: {name}, {} MiB, driver {}; rebar={}; {can:x?}", said.DedicatedVideoMemory >> 20, version.join("."), can.in_place);
         let _ = CARD.set(Card { device, graphics, memory: said.DedicatedVideoMemory as u64, nvidia_driver, rebar: can.in_place, _samplers: samplers });
+        IS_AMD.store(said.VendorId == 0x1002, Relaxed);
         return Ok(());
     }
     Err(if refused.is_empty() { "this PC has no graphics card".into() } else { refused.join("; ") })

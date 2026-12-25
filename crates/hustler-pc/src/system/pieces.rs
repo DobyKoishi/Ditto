@@ -45,6 +45,37 @@ pub(crate) fn around(address: usize) -> Option<Piece> {
     pieces.range(..=address).next_back().map(|(_, piece)| piece).filter(|piece| address < piece.to).cloned()
 }
 
+/// Whether the entire range `from..from+len` lies inside committed process-lifetime pieces in [`PIECES`].
+/// Avoids cloning `ID3D12Heap` and avoids `ReadProcessMemory` syscalls on known committed ranges.
+pub(crate) fn committed(from: usize, len: usize) -> bool {
+    if len == 0 {
+        return true;
+    }
+    let Some(end) = from.checked_add(len) else {
+        return false;
+    };
+    thread_local! {
+        static LAST: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+    }
+    let (lf, lt) = LAST.with(std::cell::Cell::get);
+    if from >= lf && end <= lt {
+        return true;
+    }
+    let pieces = PIECES.read().unwrap_or_else(PoisonError::into_inner);
+    let mut cur = from;
+    while cur < end {
+        let Some((_, piece)) = pieces.range(..=cur).next_back().filter(|(_, p)| cur < p.to) else {
+            return false;
+        };
+        if piece.to >= end {
+            LAST.with(|c| c.set((piece.from, piece.to)));
+            return true;
+        }
+        cur = piece.to;
+    }
+    true
+}
+
 /// New memory in one piece, whole pages of 64 KiB. Its addresses begin on `align` (0: on such a page).
 pub(crate) fn new(bytes: usize, align: usize) -> Option<usize> {
     let bytes = bytes.next_multiple_of(PAGE);
@@ -112,5 +143,21 @@ mod tests {
         assert!(around(at + 9 * PAGE).is_none() && around(at + 14 * PAGE).is_none());
         // SAFETY: as above.
         assert!([0, 1, 3, 6, 8, 15].iter().all(|&first| unsafe { ((at + first * PAGE) as *const usize).read() } == first));
+    }
+
+    #[test]
+    fn committed_checks_single_adjacent_and_gaps() {
+        let at = range(6 * PAGE, 0, false).unwrap();
+        assert!(committed(at, 0));
+        assert!(!committed(at, PAGE));
+        assert!(fill(at, 2 * PAGE));
+        assert!(fill(at + 2 * PAGE, 2 * PAGE));
+        assert!(fill(at + 5 * PAGE, PAGE));
+        assert!(committed(at, 2 * PAGE));
+        assert!(committed(at + PAGE, 3 * PAGE));
+        assert!(committed(at + 5 * PAGE, PAGE));
+        assert!(!committed(at, 5 * PAGE));
+        assert!(!committed(at + 3 * PAGE, 3 * PAGE));
+        assert!(!committed(usize::MAX - 8, 16));
     }
 }

@@ -185,6 +185,13 @@ extern "system" fn given_up() -> ! {
 /// The card stopped answering: what is known of that is written down, and the game ends.
 pub(crate) fn lost(what: &str) -> ! {
     const REMOVED: u32 = 0x887A_0005;
+    static SAID: AtomicBool = AtomicBool::new(false);
+    if SAID.swap(true, AcqRel) {
+        // (Another thread is at it, and the process ends behind that.)
+        loop {
+            std::thread::park();
+        }
+    }
     tracing::error!("{}: {what}", crate::session::LOST);
     larp_loader::log_crash(&format!("larp: host GPU failure: {what}"));
     last_things();

@@ -60,22 +60,29 @@ Common matched settings across all runs:
 
 ## Download & Quick Start
 
-1. Download **`Ditto-v0.5.0-win-x64.zip`** from the [Releases](https://github.com/DobyKoishi/Ditto/releases/latest) page (verify with `SHA256SUMS.txt` if desired).
+1. Download **`Ditto-v0.7.0-win-x64.zip`** from the [Releases](https://github.com/DobyKoishi/Ditto/releases/latest) page (verify with `SHA256SUMS.txt` if desired).
 2. Extract to a folder outside `Program Files` (for example `D:\Ditto\`).
 3. Ensure the [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0) is installed. Windows App Runtime is already bundled with the app.
 4. Open `Ditto.exe`:
    - On first launch, the setup flow automatically detects nearby game folders (`game_scarlett_master.exe`), runtime binaries (`hustler.exe` or `ditto-core.exe`), and existing **Ditto**, **VODKA**, or **LMB** installs.
    - If you import from VODKA or LMB, Ditto copies settings, saves, and bindings into its own folder without modifying your original setup.
-   - The included `core\` folder contains portable AVX2 + PGO **`hustler_game.dll`**, **`hustler_builder.exe`**, **`bindings.ini`**, and **`MAKE.cmd`**.
+   - The included `core\` folder contains portable AVX2 + PGO **`hustler_game.dll`**, **`hustler_builder.exe`**, **`ditto_packer.exe`**, **`D3D12\D3D12Core.dll`**, **`bindings.ini`**, and compressed **`render.pipelines.gz`** metadata (~1.16 MB, zero game-derived shader binaries).
+   - On first run (or via **System -> Build shader pack**), Ditto extracts `render.pipelines`, builds **`hustler.exe`** from your `game_scarlett_master.exe`, and compiles **`render.pack`** locally from your own game files with **`ditto_packer.exe`** (resumable if cancelled; auto-selects NVIDIA, AMD, or Intel target flags).
    - If you already have `hustler-by-cointoss\bin\`, drop `core\hustler_game.dll` into it (back up the original first), keep your existing `render.pack` / `render.pipelines`, and point Ditto Settings to `bin\hustler.exe`.
-   - If you need to generate `hustler.exe` from your own `game_scarlett_master.exe` without installing Rust, run `core\MAKE.cmd` once.
-5. Pick a graphics preset on **Home**, click **Compile pipelines** once (or after GPU driver updates), and click **Play**.
+5. Pick a graphics preset on **Home**, complete the one-time **Compile pipelines** step (recommended before your first session and after GPU driver updates), and click **Play**.
 
 While playing:
 - **F9**: performance overlay
 - **F10**: in-game settings menu (themed to match Ditto)
 
-## What's New in v0.5.0
+## What's New in v0.7.0
+
+- **Local `render.pack` generation (`ditto_packer.exe`)**: Builds `render.pack` directly on your PC from your own game files (supports resume on cancel and NVIDIA/AMD/Intel flags), shrinking the standalone release package by excluding game-derived shader binaries and compressing `render.pipelines` metadata into `render.pipelines.gz` (~1.16 MB).
+- **Urgent texture priority queue**: Promotes textures waited on by `views.bring(slot)` to the front of both CPU layout and GPU copy queues (`to_the_front` / `Files::first`) to reduce rapid camera-turn stalls without raising VRAM thrashing.
+- **Dual joined mesh+pixel keys**: Supports both legacy `FORMS` hashes and Darner's `blake3(n)` numbered joined shader keys so locally generated packs run seamlessly.
+- **OOBE & System integration**: Automatically builds `hustler.exe` and `render.pack` during first-run setup when missing (with live progress, cancel/retry, and skip-when-present), plus status and manual rebuild inside **System**.
+
+## Highlights from v0.5.0
 
 - **Public-ready graphics presets**: All four presets only update rendering quality settings and **never overwrite** your output resolution, display mode, HDR, frame-rate cap, upscaler, DLSS preset, or Frame Generation choice.
 - **Photo Mode PNG screenshots + Gallery**: Hooks `XAppCaptureTakeScreenshot` (`0x55D_E988`) to save full-resolution PNGs under `<data>/screenshots/` (VODKA-compatible naming), viewable in the new **Gallery** tab with lightbox preview, copy, Explorer shortcut, delete confirmation, and VODKA/LMB photo import.
@@ -130,7 +137,9 @@ Ditto builds on and borrows ideas or patches from these projects and contributor
 - [Hustler by CoinToss](https://github.com/codyrainy-bit/hustler-by-cointoss) (base Hustler d137 runtime and build layout)
 - [VODKA](https://github.com/skuza-oss/vodka) ([mirror](https://git.gtahub.st/skuza/vodka)) (raw/full reflection design, Photo Mode capture convention, PS5 Pro preset reference, launcher workflow, and VRAM estimation ideas)
 - [larp-more-better (LMB)](https://github.com/larp-more-better/larp-more-better) (`rtultra` live RT reflection tuning, offline achievement schema, and preset references)
-- [Darner](https://git.gtahub.st/TrustNo1/Darner) (`mouselook`, `menumouse`, `mnk`, `vi_patch`, prompt font hooks, BCPack parity tests, PGO helpers, `cvv`, `shapes`, `cutscene_bars`, `fsr`, `speaker`, and Bluetooth haptics references)
+- [Darner](https://git.gtahub.st/TrustNo1/Darner) (`darner-archive`, `darner-shader`, `darner-pack`, and `shaders/replace` local `render.pack` builder, `mouselook`, `menumouse`, `mnk`, `vi_patch`, prompt font hooks, BCPack parity tests, PGO helpers, `cvv`, `shapes`, `cutscene_bars`, `fsr`, `speaker`, Bluetooth haptics, Windows Developer Mode shader cache keep-on, `reflection_tiles` fix, and present lock timing)
+- [Nerr](https://git.gtahub.st/Nerr/larp-nerr) (urgent texture priority queue `to_the_front` / `Files::first`, slot-masked `Run` descriptor cache, single `Create*View` + copy, `pieces::committed` fast path, even frame pacing after late frames, and NVIDIA DRS Resizable BAR auto-enable)
+- [Fidelity Hustler](https://github.com/808squigg/Fidelity) (via Nerr: RT address collision reservation `numbers.rs`, `rt_room` BVH budget patch gated to 16 GB+ GPUs, `unheld` view-item hang guard, AMD glass prepass skip, RAM-capped pipeline compilation threads, `Tex::refused()`, and faster device-removed reporting)
 - [dualsense-ps5-parity](https://github.com/Chris346logo/dualsense-ps5-parity) by Chris346logo (DualSense speaker mix-group design)
 - [jaxe](https://github.com/MrEikka/jaxe) by MrEikka (Intel XeSS Frame Generation swap-chain reference)
 - [VI-Patch](https://github.com/ZiZc3/VI-Patch) by ZiZc3 (screen-edge patch)

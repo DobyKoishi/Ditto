@@ -368,12 +368,21 @@ impl Submission {
         // SAFETY: this thread's own. (The engine's threads wait for what it writes.)
         let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
         let fences: [Option<ID3D12Fence>; QUEUES] = std::array::from_fn(|which| Some(self.cards[which].done.clone()));
-        let mut gone = false;
+        /// So long whoever shows the pictures has to find it out: he knows more of it.
+        const HIS: Duration = Duration::from_secs(2);
+        let mut gone = None::<Instant>;
         loop {
             let done = self.land();
             if done.contains(&u64::MAX) {
-                if !std::mem::replace(&mut gone, true) {
+                let since = *gone.get_or_insert_with(|| {
                     tracing::error!("PC renderer: the card's device is gone: nothing that was sent to it comes back");
+                    Instant::now()
+                });
+                // (Nothing is shown any more if the engine waits for what the card was to write. Its watchdog would end the game after half a minute, with
+                // no word of the card.)
+                // SAFETY: a plain query.
+                if since.elapsed() >= HIS && let Err(why) = unsafe { self.device.GetDeviceRemovedReason() } {
+                    crate::system::lost(&format!("work for the card: {why}{}", super::crash::told(&self.device)));
                 }
                 std::thread::sleep(Duration::from_millis(5));
                 continue;

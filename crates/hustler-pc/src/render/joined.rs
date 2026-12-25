@@ -9,6 +9,9 @@
 //! That digest needs the console's program, which nobody has at hand here, so the keys stand in a list. Of a mesh program's forms that fit a
 //! pixel program, the one that hands on the fewest values is its own: so it is for all 85 pairs of the game that need one.
 
+use super::desc::Stage;
+use super::pack::{Code, Pack};
+
 /// (Mesh program, key of a joined form of it), sorted.
 const FORMS: [(u64, u64); 66] = [
     (0x052e_365c_a656_d85f, 0x6396_95e6_d644_92ab),
@@ -79,8 +82,20 @@ const FORMS: [(u64, u64); 66] = [
     (0xfd78_eb72_b8fa_4641, 0x7035_be17_1083_74fe),
 ];
 
+/// The joined forms of mesh program `hash` present in `pack`: both the legacy list and the numbered keys of packs made on this PC.
+pub fn of(pack: &Pack, hash: u64) -> Vec<Code> {
+    let numbered = (0..).map_while(|n| pack.joined(numbered(hash, n), Stage::Mesh));
+    forms(hash).filter_map(|key| pack.joined(key, Stage::Mesh)).chain(numbered).collect()
+}
+
+/// The key of the `n`th joined form of mesh program `hash` in a pack made on this PC: the hash xor the first eight bytes, little endian, of the
+/// BLAKE3 of the number as a word (`darner_pack::numbered`).
+pub fn numbered(hash: u64, n: u32) -> u64 {
+    hash ^ u64::from_le_bytes(*blake3::hash(&n.to_le_bytes()).as_bytes().first_chunk().expect("thirty-two are more"))
+}
+
 /// The keys of the joined forms of mesh program `hash`.
-pub fn forms(hash: u64) -> impl Iterator<Item = u64> {
+fn forms(hash: u64) -> impl Iterator<Item = u64> {
     let first = FORMS.partition_point(|f| f.0 < hash);
     FORMS[first..].iter().take_while(move |f| f.0 == hash).map(|f| f.1)
 }
@@ -96,6 +111,14 @@ mod tests {
         assert_eq!(all, FORMS.len());
         assert!([FORMS[0], FORMS[FORMS.len() - 1]].into_iter().all(|f| forms(f.0).any(|k| k == f.1)));
         assert_eq!((forms(0).count(), forms(u64::MAX).count()), (0, 0));
+    }
+
+    #[test]
+    fn numbered_keys_are_deterministic_and_distinct() {
+        let base = 0x1234_5678_9abc_def0u64;
+        assert_eq!(numbered(base, 0), numbered(base, 0));
+        assert_ne!(numbered(base, 0), numbered(base, 1));
+        assert_ne!(numbered(base, 0), base);
     }
 
     /// The list is the pack's: a key without a row here would leave its pairs without a pipeline.

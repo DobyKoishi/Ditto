@@ -60,22 +60,29 @@ Ditto 用于在 Windows 10/11 x64 上原生运行受支持的 Xbox Series 游戏
 
 ## 下载与快速上手
 
-1. 前往 [Releases](https://github.com/DobyKoishi/Ditto/releases/latest) 下载 **`Ditto-v0.5.0-win-x64.zip`**（可配合 `SHA256SUMS.txt` 校验完整性）。
+1. 前往 [Releases](https://github.com/DobyKoishi/Ditto/releases/latest) 下载 **`Ditto-v0.7.0-win-x64.zip`**（可配合 `SHA256SUMS.txt` 校验完整性）。
 2. 解压到非 `Program Files` 目录（例如 `D:\Ditto\`）。
 3. 确保已安装 [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0)（Windows App Runtime 已随包自带）。
 4. 打开 `Ditto.exe`：
    - 首次启动会自动扫描附近的游戏目录（`game_scarlett_master.exe`）、运行核心（`hustler.exe` / `ditto-core.exe`）及已有 **Ditto**、**VODKA** 或 **LMB** 安装。
    - 选择从 VODKA / LMB 导入时，Ditto 会将配置、存档与键位**复制**到自己的目录中，不改动原文件夹。
-   - 发布包 `core\` 目录已自带可移植 AVX2 + PGO 的 **`hustler_game.dll`**、**`hustler_builder.exe`**、**`bindings.ini`** 和 **`MAKE.cmd`**（已剥离本地调试路径，不含游戏派生着色器 `render.pack` / `render.pipelines`）。
+   - 发布包 `core\` 目录已自带可移植 AVX2 + PGO 的 **`hustler_game.dll`**、**`hustler_builder.exe`**、**`ditto_packer.exe`**、**`D3D12\D3D12Core.dll`**、**`bindings.ini`** 以及压缩后的管线元数据 **`render.pipelines.gz`**（约 1.16 MB，不含游戏派生着色器二进制）。
+   - 首次启动（或在 **系统 -> 生成着色器包** 中）时，Ditto 会自动解压 `render.pipelines`、用 **`hustler_builder.exe`** 生成 `hustler.exe`，并调用 **`ditto_packer.exe`** 从你自己的游戏文件中一次性生成本地 `render.pack`（支持取消后断点续传，并按 NVIDIA / AMD / Intel 自动传参）。
    - 若你已有 `hustler-by-cointoss\bin\`，把 `core\hustler_game.dll` 覆盖进去（建议先备份原文件），保留原有 `render.pack` / `render.pipelines`，在 Ditto 设置里指向 `bin\hustler.exe` 即可。
-   - 若尚未生成 `hustler.exe`，无需安装 Rust，直接运行 `core\MAKE.cmd` 并输入你自己的 `game_scarlett_master.exe` 所在目录即可在本地生成 `hustler.exe`。
-5. 在 **主页** 选择画质预设，首次游玩（或更新驱动后）点击 **编译管线**，然后点击 **启动游戏**。
+5. 在 **主页** 选择画质预设，首次游玩（或更新驱动后）务必完成一次 **编译管线**，然后点击 **启动游戏**。
 
 游戏内快捷键：
 - **F9**：性能监控面板
 - **F10**：游戏内设置菜单（与启动器统一配色风格）
 
-## v0.5.0 更新亮点
+## v0.7.0 更新亮点
+
+- **本地生成 `render.pack`（`ditto_packer.exe`）**：直接从玩家自己的游戏文件在本机一次性构建 `render.pack`（支持取消续传与 NVIDIA/AMD/Intel 适配），发布包无需附带游戏派生着色器，并将 `render.pipelines` 压缩为 `render.pipelines.gz`（约 1.16 MB）。
+- **紧急贴图优先队列**：`views.bring(slot)` 等待的贴图会优先排到 CPU 布局与 GPU 拷贝队列最前（`to_the_front` / `Files::first`），改善快速转动视角时的卡顿且不增加显存抖动。
+- **双 `joined` 键支持**：同时兼容旧版 `FORMS` 哈希与 Darner 的 `blake3(n)` 编号键，确保本地生成的着色器包无缝匹配。
+- **OOBE 与系统页集成**：首次引导缺少 `hustler.exe` 或 `render.pack` 时自动构建（带进度条、取消与重试，已存在则跳过），并在 **系统** 页提供状态展示与手动重建入口。
+
+## v0.5.0 亮点回顾
 
 - **面向所有玩家的画质预设**：四个预设仅调整渲染质量项，**不再覆盖**玩家的分辨率、显示模式、HDR、帧率上限、超分方式、DLSS 预设或帧生成选择。
 - **拍照模式 PNG 保存与相册**：挂钩 `XAppCaptureTakeScreenshot`（`0x55D_E988`），按 VODKA 同命名规则将截图保存到 `<data>/screenshots/`；新增 **相册** 页面，支持缩略图网格、灯箱浏览、复制图片、定位文件、删除确认以及一键从 VODKA / LMB 导入。
@@ -130,7 +137,9 @@ Ditto 在开发与调优过程中使用了或参考了以下开源项目与社�
 - [Hustler by CoinToss](https://github.com/codyrainy-bit/hustler-by-cointoss)（Hustler d137 基础运行核心与工程结构）
 - [VODKA](https://github.com/skuza-oss/vodka)（[镜像](https://git.gtahub.st/skuza/vodka)）（Raw/Full 反射思路、拍照模式命名规范、PS5 Pro 预设参考、启动器交互与显存估算）
 - [larp-more-better (LMB)](https://github.com/larp-more-better/larp-more-better)（`rtultra` 实时光追反射调校、离线成就格式与预设参考）
-- [Darner](https://git.gtahub.st/TrustNo1/Darner)（`mouselook`、`menumouse`、`mnk`、`vi_patch`、提示字体挂钩、BCPack 一致性测试、PGO 辅助、`cvv`、`shapes`、`cutscene_bars`、`fsr`、`speaker` 与蓝牙触觉参考）
+- [Darner](https://git.gtahub.st/TrustNo1/Darner)（`darner-archive`、`darner-shader`、`darner-pack` 与 `shaders/replace` 本地 `render.pack` 生成器、`mouselook`、`menumouse`、`mnk`、`vi_patch`、提示字体挂钩、BCPack 一致性测试、PGO 辅助、`cvv`、`shapes`、`cutscene_bars`、`fsr`、`speaker`、蓝牙触觉、开发者模式着色器缓存保活、`reflection_tiles` 修复与呈现锁计时）
+- [Nerr](https://git.gtahub.st/Nerr/larp-nerr)（紧急贴图优先队列 `to_the_front` / `Files::first`、按槽位掩码缓存 `Run` 描述符、单次 `Create*View` + 拷贝、`pieces::committed` 快速路径、掉帧后均匀帧节拍与 NVIDIA DRS Resizable BAR 自动开启）
+- [Fidelity Hustler](https://github.com/808squigg/Fidelity)（经 Nerr 移植：RT 地址冲突保留 `numbers.rs`、16 GB+ 显存启用的 `rt_room` BVH 预算扩展、`unheld` 视图挂死防护、AMD 玻璃预通道跳过、按可用内存限制管线编译线程、`Tex::refused()` 与更快设备移除上报）
 - [dualsense-ps5-parity](https://github.com/Chris346logo/dualsense-ps5-parity)（Chris346logo，DualSense 扬声器混音组方案）
 - [jaxe](https://github.com/MrEikka/jaxe)（MrEikka，Intel XeSS 帧生成交换链实现）
 - [VI-Patch](https://github.com/ZiZc3/VI-Patch)（ZiZc3，屏幕边缘补丁）

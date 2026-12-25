@@ -3,6 +3,9 @@ resolver = "3"
 # The game on a PC: `apps/game` is the library its program begins in, `crates/hustler-*` are ours, `crates/larp-*` the neutral parts below them.
 members = [
     "apps/game",
+    "crates/darner-archive",
+    "crates/darner-pack",
+    "crates/darner-shader",
     "crates/hustler-*",
     "crates/larp-core",
     "crates/larp-deflate",
@@ -22,6 +25,9 @@ publish = false
 
 [workspace.dependencies]
 # Internal crates
+darner-archive = { path = "crates/darner-archive" }
+darner-shader = { path = "crates/darner-shader" }
+darner-tracy = { package = "larp-tracy", path = "crates/larp-tracy" }
 hustler-input = { path = "crates/hustler-input" }
 hustler-pc = { path = "crates/hustler-pc" }
 hustler-sound = { path = "crates/hustler-sound" }

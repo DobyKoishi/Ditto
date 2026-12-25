@@ -48,7 +48,8 @@ public sealed record ExistingDittoState(
     long ShaderCacheFiles,
     int SaveFileCount,
     string? ActivePresetName,
-    string? GameDir);
+    string? GameDir,
+    bool HasRenderPack = false);
 
 /// <summary>
 /// Discovers sibling VODKA / LMB installs and copies settings, saves, and bindings
@@ -88,6 +89,9 @@ public static class MigrationImportService
             catch { }
         }
 
+        var coreDir = RuntimeLibraryService.ResolveRuntimeBinDirectory(config.Paths.RuntimeExe);
+        var hasRenderPack = !string.IsNullOrWhiteSpace(coreDir) && File.Exists(Path.Combine(coreDir, "render.pack"));
+
         return new ExistingDittoState(
             HasExistingConfig: (hasConfigFile || hasSettings) && hasRuntime && hasGame,
             HasGameAndRuntime: hasRuntime && hasGame,
@@ -96,7 +100,8 @@ public static class MigrationImportService
             ShaderCacheFiles: shaderFiles,
             SaveFileCount: savesCount,
             ActivePresetName: presetId,
-            GameDir: hasGame ? config.Paths.GameDir : null);
+            GameDir: hasGame ? config.Paths.GameDir : null,
+            HasRenderPack: hasRenderPack);
     }
 
     public static IReadOnlyList<MigrationSourceSummary> DetectSiblingSources(string? baseRoot = null)

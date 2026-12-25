@@ -87,7 +87,7 @@ public sealed partial class HomePage : Page, ISearchTargetPage
         PlayIcon.Glyph = _vm.IsGameRunning ? "\uE71A" : "\uE768";
         QuickCompileText.Text = _vm.IsCompiling
             ? _vm.Loc.Get("LaunchCompiling")
-            : (_vm.RuntimeKind == RuntimeKind.Vodka ? _vm.Loc.Get("PrepareShadersButton") : _vm.Loc.Get("CompileButton"));
+            : _vm.Loc.Get("CompileButton");
     }
 
     private void UpdatePresetLabels()

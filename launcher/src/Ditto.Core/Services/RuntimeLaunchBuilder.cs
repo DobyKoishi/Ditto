@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO.Compression;
 using System.Text;
 using Ditto.Core.Models;
 
@@ -13,7 +14,6 @@ public static class RuntimeLaunchBuilder
         if (string.IsNullOrWhiteSpace(runtimeExePath)) return RuntimeKind.Unknown;
         var name = Path.GetFileName(runtimeExePath).ToLowerInvariant();
         if (name.Contains("ditto", StringComparison.Ordinal) || name.Contains("hustler", StringComparison.Ordinal)) return RuntimeKind.Ditto;
-        if (name.Contains("vodka", StringComparison.Ordinal)) return RuntimeKind.Vodka;
         return RuntimeKind.Unknown;
     }
 
@@ -21,12 +21,276 @@ public static class RuntimeLaunchBuilder
     {
         var dir = Path.GetDirectoryName(runtimeExePath) ?? Environment.CurrentDirectory;
         var dirName = Path.GetFileName(dir);
-        if (string.Equals(dirName, "bin", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(dirName, "bin", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(dirName, "core", StringComparison.OrdinalIgnoreCase))
         {
             var parent = Path.GetDirectoryName(dir);
             if (!string.IsNullOrEmpty(parent)) return parent;
         }
         return dir;
+    }
+
+    public static string GetBundledCoreDirectory() =>
+        Path.Combine(AppContext.BaseDirectory, "core");
+
+    public static string? TryFindCoreBuilderExe(string? runtimeExePath = null)
+    {
+        if (!string.IsNullOrWhiteSpace(runtimeExePath))
+        {
+            var dir = Path.GetDirectoryName(runtimeExePath);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                var beside = Path.Combine(dir, "hustler_builder.exe");
+                if (File.Exists(beside)) return beside;
+            }
+        }
+
+        var bundled = Path.Combine(GetBundledCoreDirectory(), "hustler_builder.exe");
+        return File.Exists(bundled) ? bundled : null;
+    }
+
+    public static string? TryFindPackerExe(string? runtimeExePath = null)
+    {
+        if (!string.IsNullOrWhiteSpace(runtimeExePath))
+        {
+            var dir = Path.GetDirectoryName(runtimeExePath);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                var beside = Path.Combine(dir, "ditto_packer.exe");
+                if (File.Exists(beside)) return beside;
+            }
+        }
+
+        var bundled = Path.Combine(GetBundledCoreDirectory(), "ditto_packer.exe");
+        return File.Exists(bundled) ? bundled : null;
+    }
+
+    public static string? ResolveGpuPackVendorArg(string? gpuName)
+    {
+        if (string.IsNullOrWhiteSpace(gpuName)) return null;
+        if (gpuName.Contains("AMD", StringComparison.OrdinalIgnoreCase) ||
+            gpuName.Contains("Radeon", StringComparison.OrdinalIgnoreCase))
+        {
+            return "--amd";
+        }
+        if (gpuName.Contains("Intel", StringComparison.OrdinalIgnoreCase) ||
+            gpuName.Contains("Arc", StringComparison.OrdinalIgnoreCase))
+        {
+            return "--other";
+        }
+        return null;
+    }
+
+    public static string ResolveGpuPackVendorTag(string? gpuName) => ResolveGpuPackVendorArg(gpuName) switch
+    {
+        "--amd" => "amd",
+        "--other" => "other",
+        _ => "nvidia"
+    };
+
+    public static async Task<bool> EnsurePipelinesFileExtractedAsync(string coreDir, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(coreDir) || !Directory.Exists(coreDir)) return false;
+        var target = Path.Combine(coreDir, "render.pipelines");
+        if (File.Exists(target)) return true;
+
+        var gzPath = Path.Combine(coreDir, "render.pipelines.gz");
+        if (!File.Exists(gzPath)) return false;
+
+        var tmpPath = target + ".tmp";
+        try
+        {
+            await using (var input = File.OpenRead(gzPath))
+            await using (var gz = new GZipStream(input, CompressionMode.Decompress))
+            await using (var output = File.Create(tmpPath))
+            {
+                await gz.CopyToAsync(output, ct);
+            }
+            File.Move(tmpPath, target, overwrite: true);
+            return true;
+        }
+        catch
+        {
+            try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
+            throw;
+        }
+    }
+
+    public static async Task<(bool Success, string Output)> BuildRenderPackAsync(
+        string gameDir,
+        string targetPackPath,
+        string? gpuName,
+        int threads,
+        Action<int, int, string>? onProgress = null,
+        CancellationToken ct = default)
+    {
+        var gameExe = Path.Combine(gameDir, GameExecutableName);
+        if (!File.Exists(gameExe))
+        {
+            return (false, $"{GameExecutableName} not found in {gameDir}");
+        }
+
+        var targetDir = Path.GetDirectoryName(targetPackPath);
+        if (string.IsNullOrWhiteSpace(targetDir))
+        {
+            return (false, "Invalid target render.pack path.");
+        }
+
+        var packerExe = TryFindPackerExe(Path.Combine(targetDir, "hustler.exe"));
+        if (string.IsNullOrWhiteSpace(packerExe) || !File.Exists(packerExe))
+        {
+            return (false, "ditto_packer.exe not found.");
+        }
+
+        Directory.CreateDirectory(targetDir);
+        var psi = new ProcessStartInfo
+        {
+            FileName = packerExe,
+            WorkingDirectory = targetDir,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8
+        };
+        psi.ArgumentList.Add(gameDir);
+        psi.ArgumentList.Add(targetPackPath);
+        psi.ArgumentList.Add("--threads");
+        psi.ArgumentList.Add(Math.Clamp(threads, 1, Math.Max(1, Environment.ProcessorCount)).ToString());
+        var vendorArg = ResolveGpuPackVendorArg(gpuName);
+        if (vendorArg is not null)
+        {
+            psi.ArgumentList.Add(vendorArg);
+        }
+
+        using var proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start ditto_packer.exe.");
+        using var reg = ct.Register(() =>
+        {
+            try
+            {
+                if (!proc.HasExited) proc.Kill(entireProcessTree: true);
+            }
+            catch { }
+        });
+
+        var tail = new StringBuilder();
+        var tailLock = new object();
+        void AppendTail(string line)
+        {
+            lock (tailLock)
+            {
+                tail.AppendLine(line);
+                if (tail.Length > 4000) tail.Remove(0, tail.Length - 3000);
+            }
+        }
+
+        var stdoutTask = Task.Run(async () =>
+        {
+            while (await proc.StandardOutput.ReadLineAsync() is { } line)
+            {
+                if (line.StartsWith("PACK_PROGRESS ", StringComparison.Ordinal))
+                {
+                    var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                    if (parts.Length >= 3 && int.TryParse(parts[1], out var done) && int.TryParse(parts[2], out var total))
+                    {
+                        onProgress?.Invoke(done, total, line);
+                        continue;
+                    }
+                }
+                AppendTail(line);
+                onProgress?.Invoke(-1, -1, line);
+            }
+        }, CancellationToken.None);
+
+        var stderrTask = Task.Run(async () =>
+        {
+            while (await proc.StandardError.ReadLineAsync() is { } line)
+            {
+                AppendTail(line);
+                onProgress?.Invoke(-1, -1, line);
+            }
+        }, CancellationToken.None);
+
+        try
+        {
+            await proc.WaitForExitAsync(ct);
+            await Task.WhenAll(stdoutTask, stderrTask);
+        }
+        catch (OperationCanceledException)
+        {
+            try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+            await Task.WhenAll(stdoutTask, stderrTask);
+            throw;
+        }
+
+        string output;
+        lock (tailLock) output = tail.ToString().Trim();
+
+        if (proc.ExitCode == 0 && File.Exists(targetPackPath))
+        {
+            var vendorPath = targetPackPath + ".vendor";
+            await File.WriteAllTextAsync(vendorPath, ResolveGpuPackVendorTag(gpuName) + Environment.NewLine, new UTF8Encoding(false), ct);
+            return (true, output);
+        }
+
+        return (false, string.IsNullOrWhiteSpace(output) ? $"ditto_packer exited with code {proc.ExitCode}." : output);
+    }
+
+    public static async Task<(bool Success, string Output)> BuildCoreExecutableAsync(
+        string gameDir,
+        string targetRuntimeExe,
+        CancellationToken ct = default)
+    {
+        var gameExe = Path.Combine(gameDir, GameExecutableName);
+        if (!File.Exists(gameExe))
+        {
+            return (false, $"{GameExecutableName} not found in {gameDir}");
+        }
+
+        var builderExe = TryFindCoreBuilderExe(targetRuntimeExe);
+        if (string.IsNullOrWhiteSpace(builderExe) || !File.Exists(builderExe))
+        {
+            return (false, "hustler_builder.exe not found.");
+        }
+
+        var targetDir = Path.GetDirectoryName(targetRuntimeExe);
+        if (string.IsNullOrWhiteSpace(targetDir))
+        {
+            return (false, "Invalid target runtime path.");
+        }
+
+        Directory.CreateDirectory(targetDir);
+        var psi = new ProcessStartInfo
+        {
+            FileName = builderExe,
+            WorkingDirectory = targetDir,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8
+        };
+        psi.ArgumentList.Add("pc-program");
+        psi.ArgumentList.Add(gameExe);
+        psi.ArgumentList.Add(targetRuntimeExe);
+        psi.ArgumentList.Add("d137");
+
+        using var proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start hustler_builder.exe.");
+        var stdoutTask = proc.StandardOutput.ReadToEndAsync(ct);
+        var stderrTask = proc.StandardError.ReadToEndAsync(ct);
+        await proc.WaitForExitAsync(ct);
+        var output = (await stdoutTask + "\n" + await stderrTask).Trim();
+
+        if (proc.ExitCode == 0 && File.Exists(targetRuntimeExe))
+        {
+            var gameDirTxt = Path.Combine(targetDir, "game-dir.txt");
+            await File.WriteAllTextAsync(gameDirTxt, gameDir + Environment.NewLine, new UTF8Encoding(false), ct);
+            return (true, output);
+        }
+
+        return (false, string.IsNullOrWhiteSpace(output) ? $"hustler_builder exited with code {proc.ExitCode}." : output);
     }
 
     public static ProcessStartInfo BuildPlayStartInfo(
@@ -56,26 +320,9 @@ public static class RuntimeLaunchBuilder
             psi.Environment.Remove(key);
         }
 
-        if (kind == RuntimeKind.Vodka)
+        if (config.Launch.SkipIntro)
         {
-            var gameExe = Path.Combine(config.Paths.GameDir, GameExecutableName);
-            psi.ArgumentList.Add("run");
-            psi.ArgumentList.Add(gameExe);
-            psi.ArgumentList.Add("--execute");
-            psi.ArgumentList.Add("--console");
-            psi.ArgumentList.Add(NormalizeConsole(config.Launch.ConsoleProfile));
-            if (config.Launch.SkipIntro)
-            {
-                psi.ArgumentList.Add("-skipToIIS");
-            }
-            AddVodkaRuntimeFolders(psi, runtimeRoot);
-        }
-        else
-        {
-            if (config.Launch.SkipIntro)
-            {
-                psi.ArgumentList.Add("-skipToIIS");
-            }
+            psi.ArgumentList.Add("-skipToIIS");
         }
 
         ApplyCommonEnvironment(psi, config, settingsValues, kind);
@@ -112,23 +359,11 @@ public static class RuntimeLaunchBuilder
         psi.Environment["LARP_CONSOLE"] = NormalizeConsole(config.Launch.ConsoleProfile);
         psi.Environment["LARP_DSTORAGE_CACHE_GB"] = Math.Max(0, config.Launch.DStorageCacheGb).ToString();
 
-        if (kind == RuntimeKind.Vodka)
-        {
-            psi.ArgumentList.Add("prepare-shaders");
-            psi.ArgumentList.Add(config.Paths.GameDir);
-            psi.ArgumentList.Add("--prepare-mode");
-            psi.ArgumentList.Add(NormalizePrepareMode(config.Launch.PrepareMode));
-            psi.ArgumentList.Add("--console");
-            psi.ArgumentList.Add(NormalizeConsole(config.Launch.ConsoleProfile));
-        }
-        else
-        {
-            var threads = Math.Clamp(config.Launch.CompileThreads, 1, Math.Max(1, Environment.ProcessorCount));
-            psi.Environment["LARP_NO_MODS"] = "1";
-            psi.Environment["LARP_DISPLAY_MODE"] = "borderless";
-            psi.Environment["LARP_FRAME_RATE"] = "60";
-            psi.Environment["LARP_PC_RENDER_COMPILE"] = threads.ToString();
-        }
+        var threads = Math.Clamp(config.Launch.CompileThreads, 1, Math.Max(1, Environment.ProcessorCount));
+        psi.Environment["LARP_NO_MODS"] = "1";
+        psi.Environment["LARP_DISPLAY_MODE"] = "borderless";
+        psi.Environment["LARP_FRAME_RATE"] = "60";
+        psi.Environment["LARP_PC_RENDER_COMPILE"] = threads.ToString();
 
         foreach (var (k, v) in config.CustomEnvVars)
         {
@@ -243,18 +478,9 @@ public static class RuntimeLaunchBuilder
             psi.Environment["LARP_DUALSENSE"] = config.Launch.DualSenseInput.Trim().ToLowerInvariant();
         }
 
-        if (kind == RuntimeKind.Vodka)
+        if (config.Launch.GpuCrashDiagnostics)
         {
-            psi.Environment["LARP_RAIN_FIX"] = config.Launch.RainFix ? "1" : "0";
-            if (config.Launch.LazyPipelines) psi.Environment["LARP_LAZY_PIPELINES"] = "1";
-            if (config.Launch.GpuCrashDiagnostics)
-            {
-                psi.Environment["LARP_D3D12_DRED"] = "full";
-            }
-            if (!string.IsNullOrWhiteSpace(config.Launch.GameDisplay) && config.Launch.GameDisplay != "last")
-            {
-                psi.Environment["LARP_DISPLAY"] = config.Launch.GameDisplay;
-            }
+            psi.Environment["LARP_D3D12_DRED"] = "1";
         }
 
         foreach (var (k, v) in config.CustomEnvVars)
@@ -264,18 +490,6 @@ public static class RuntimeLaunchBuilder
                 psi.Environment[k.Trim()] = v;
             }
         }
-    }
-
-    private static void AddVodkaRuntimeFolders(ProcessStartInfo psi, string runtimeRoot)
-    {
-        var dlss = Path.Combine(runtimeRoot, "dlss");
-        var sl = Path.Combine(runtimeRoot, "streamline");
-        var fsr = Path.Combine(runtimeRoot, "fsr");
-        var mfg = Path.Combine(runtimeRoot, "mfg", "MFGUnlocker.dll");
-        if (Directory.Exists(dlss)) psi.Environment["LARP_DLSS_PATH"] = dlss;
-        if (Directory.Exists(sl)) psi.Environment["LARP_STREAMLINE_DIR"] = sl;
-        if (Directory.Exists(fsr)) psi.Environment["LARP_FSR_PATH"] = fsr;
-        if (File.Exists(mfg)) psi.Environment["LARP_MFG_UNLOCKER"] = mfg;
     }
 
     private static string NormalizeSpeaker(string? value) => (value ?? "both").Trim().ToLowerInvariant() switch

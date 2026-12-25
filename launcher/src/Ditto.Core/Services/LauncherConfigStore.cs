@@ -120,77 +120,87 @@ public static class LauncherConfigStore
     {
         var roots = GetSearchRoots();
 
-        // Prefer Ditto core (ditto-core.exe, bin\ditto.exe, or hustler.exe) if present, otherwise fall back to VODKA.
-        foreach (var root in roots)
+        // Check bundled core\ directory first (standalone release layout).
+        var bundledCore = RuntimeLaunchBuilder.GetBundledCoreDirectory();
+        if (Directory.Exists(bundledCore) &&
+            (File.Exists(Path.Combine(bundledCore, "hustler.exe")) ||
+             File.Exists(Path.Combine(bundledCore, "hustler_builder.exe")) ||
+             File.Exists(Path.Combine(bundledCore, "hustler_game.dll"))))
         {
-            var dittoCoreBinExe = Path.Combine(root, "bin", "ditto-core.exe");
-            var dittoCoreExe = Path.Combine(root, "ditto-core.exe");
-            var dittoBinExe = Path.Combine(root, "bin", "ditto.exe");
-            var hustlerExe = Path.Combine(root, "hustler-by-cointoss", "bin", "hustler.exe");
-            var hustlerRootExe = Path.Combine(root, "bin", "hustler.exe");
-            var directHustlerExe = Path.Combine(root, "hustler.exe");
-
-            string? foundCore = File.Exists(dittoCoreBinExe) ? dittoCoreBinExe
-                : File.Exists(dittoCoreExe) ? dittoCoreExe
-                : File.Exists(dittoBinExe) ? dittoBinExe
-                : File.Exists(hustlerExe) ? hustlerExe
-                : File.Exists(hustlerRootExe) ? hustlerRootExe
-                : File.Exists(directHustlerExe) ? directHustlerExe
-                : null;
-
-            if (foundCore is not null)
+            config.Paths.RuntimeExe = Path.Combine(bundledCore, "hustler.exe");
+            var appRoot = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
+            if (string.IsNullOrWhiteSpace(config.Paths.DataDir))
             {
-                config.Paths.RuntimeExe = foundCore;
-                var runtimeRoot = RuntimeLaunchBuilder.GetRuntimeRoot(foundCore);
-                var gameDirTxt = Path.Combine(runtimeRoot, "game-dir.txt");
-                if (File.Exists(gameDirTxt))
-                {
-                    var fromTxt = File.ReadAllText(gameDirTxt).Trim().Trim('"');
-                    if (Directory.Exists(fromTxt))
-                    {
-                        config.Paths.GameDir = fromTxt;
-                    }
-                }
-
-                var siblingData = Path.Combine(Path.GetDirectoryName(runtimeRoot) ?? root, "hustler-data", "data");
-                var siblingCache = Path.Combine(Path.GetDirectoryName(runtimeRoot) ?? root, "hustler-data", "cache");
-                if (Directory.Exists(siblingData))
-                {
-                    config.Paths.DataDir = siblingData;
-                }
-                if (Directory.Exists(siblingCache))
-                {
-                    config.Paths.CacheDir = siblingCache;
-                }
-
-                var bindings = Path.Combine(runtimeRoot, "bindings.ini");
-                if (File.Exists(bindings))
-                {
-                    config.Paths.BindingsPath = bindings;
-                }
-                break;
+                config.Paths.DataDir = Path.Combine(appRoot, "data");
+            }
+            if (string.IsNullOrWhiteSpace(config.Paths.CacheDir))
+            {
+                config.Paths.CacheDir = Path.Combine(appRoot, "cache");
+            }
+            var coreBindings = Path.Combine(bundledCore, "bindings.ini");
+            if (string.IsNullOrWhiteSpace(config.Paths.BindingsPath) && File.Exists(coreBindings))
+            {
+                config.Paths.BindingsPath = coreBindings;
+            }
+            var gameDirTxt = Path.Combine(bundledCore, "game-dir.txt");
+            if (string.IsNullOrWhiteSpace(config.Paths.GameDir) && File.Exists(gameDirTxt))
+            {
+                var fromTxt = File.ReadAllText(gameDirTxt).Trim().Trim('"');
+                if (Directory.Exists(fromTxt)) config.Paths.GameDir = fromTxt;
             }
         }
-
-        if (string.IsNullOrWhiteSpace(config.Paths.RuntimeExe))
+        else
         {
+            // Fallback: discover nearby standalone Ditto / Hustler runtime installs.
             foreach (var root in roots)
             {
-                var vodkaExe = Path.Combine(root, "vodka-win64", "vodka.exe");
-                var directVodka = Path.Combine(root, "vodka.exe");
-                var foundVodka = File.Exists(vodkaExe) ? vodkaExe
-                    : File.Exists(directVodka) ? directVodka
+                var dittoCoreBinExe = Path.Combine(root, "bin", "ditto-core.exe");
+                var dittoCoreExe = Path.Combine(root, "ditto-core.exe");
+                var dittoBinExe = Path.Combine(root, "bin", "ditto.exe");
+                var hustlerCoreExe = Path.Combine(root, "core", "hustler.exe");
+                var hustlerExe = Path.Combine(root, "hustler-by-cointoss", "bin", "hustler.exe");
+                var hustlerRootExe = Path.Combine(root, "bin", "hustler.exe");
+                var directHustlerExe = Path.Combine(root, "hustler.exe");
+
+                string? foundCore = File.Exists(hustlerCoreExe) ? hustlerCoreExe
+                    : File.Exists(dittoCoreBinExe) ? dittoCoreBinExe
+                    : File.Exists(dittoCoreExe) ? dittoCoreExe
+                    : File.Exists(dittoBinExe) ? dittoBinExe
+                    : File.Exists(hustlerExe) ? hustlerExe
+                    : File.Exists(hustlerRootExe) ? hustlerRootExe
+                    : File.Exists(directHustlerExe) ? directHustlerExe
                     : null;
-                if (foundVodka is not null)
+
+                if (foundCore is not null)
                 {
-                    config.Paths.RuntimeExe = foundVodka;
-                    var runtimeRoot = RuntimeLaunchBuilder.GetRuntimeRoot(foundVodka);
-                    var data = Path.Combine(runtimeRoot, "data");
-                    var cache = Path.Combine(runtimeRoot, "cache");
-                    if (Directory.Exists(data)) config.Paths.DataDir = data;
-                    if (Directory.Exists(cache)) config.Paths.CacheDir = cache;
+                    config.Paths.RuntimeExe = foundCore;
+                    var runtimeRoot = RuntimeLaunchBuilder.GetRuntimeRoot(foundCore);
+                    var gameDirTxt = Path.Combine(runtimeRoot, "game-dir.txt");
+                    if (File.Exists(gameDirTxt))
+                    {
+                        var fromTxt = File.ReadAllText(gameDirTxt).Trim().Trim('"');
+                        if (Directory.Exists(fromTxt))
+                        {
+                            config.Paths.GameDir = fromTxt;
+                        }
+                    }
+
+                    var siblingData = Path.Combine(Path.GetDirectoryName(runtimeRoot) ?? root, "hustler-data", "data");
+                    var siblingCache = Path.Combine(Path.GetDirectoryName(runtimeRoot) ?? root, "hustler-data", "cache");
+                    if (Directory.Exists(siblingData))
+                    {
+                        config.Paths.DataDir = siblingData;
+                    }
+                    if (Directory.Exists(siblingCache))
+                    {
+                        config.Paths.CacheDir = siblingCache;
+                    }
+
                     var bindings = Path.Combine(runtimeRoot, "bindings.ini");
-                    if (File.Exists(bindings)) config.Paths.BindingsPath = bindings;
+                    if (File.Exists(bindings))
+                    {
+                        config.Paths.BindingsPath = bindings;
+                    }
                     break;
                 }
             }
