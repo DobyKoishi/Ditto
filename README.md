@@ -66,7 +66,9 @@ Common matched settings across all runs:
 4. Open `Ditto.exe`:
    - On first launch, the setup flow automatically detects nearby game folders (`game_scarlett_master.exe`), runtime binaries (`hustler.exe` or `ditto-core.exe`), and existing **Ditto**, **VODKA**, or **LMB** installs.
    - If you import from VODKA or LMB, Ditto copies settings, saves, and bindings into its own folder without modifying your original setup.
-   - If you already have `hustler-by-cointoss\bin\`, you can drop the included portable AVX2 PGO **`hustler_game.dll`** (inside `core\`) in place of your existing copy (back up the original first).
+   - The included `core\` folder contains portable AVX2 + PGO **`hustler_game.dll`**, **`hustler_builder.exe`**, **`bindings.ini`**, and **`MAKE.cmd`**.
+   - If you already have `hustler-by-cointoss\bin\`, drop `core\hustler_game.dll` into it (back up the original first), keep your existing `render.pack` / `render.pipelines`, and point Ditto Settings to `bin\hustler.exe`.
+   - If you need to generate `hustler.exe` from your own `game_scarlett_master.exe` without installing Rust, run `core\MAKE.cmd` once.
 5. Pick a graphics preset on **Home**, click **Compile pipelines** once (or after GPU driver updates), and click **Play**.
 
 While playing:

@@ -66,7 +66,9 @@ Ditto 用于在 Windows 10/11 x64 上原生运行受支持的 Xbox Series 游戏
 4. 打开 `Ditto.exe`：
    - 首次启动会自动扫描附近的游戏目录（`game_scarlett_master.exe`）、运行核心（`hustler.exe` / `ditto-core.exe`）及已有 **Ditto**、**VODKA** 或 **LMB** 安装。
    - 选择从 VODKA / LMB 导入时，Ditto 会将配置、存档与键位**复制**到自己的目录中，不改动原文件夹。
-   - 若你已有 `hustler-by-cointoss\bin\`，可将发布包 `core\` 中的 **`hustler_game.dll`**（可移植 AVX2 + PGO、已剥离本地调试路径）替换进去（建议先备份原文件）。
+   - 发布包 `core\` 目录已自带可移植 AVX2 + PGO 的 **`hustler_game.dll`**、**`hustler_builder.exe`**、**`bindings.ini`** 和 **`MAKE.cmd`**（已剥离本地调试路径，不含游戏派生着色器 `render.pack` / `render.pipelines`）。
+   - 若你已有 `hustler-by-cointoss\bin\`，把 `core\hustler_game.dll` 覆盖进去（建议先备份原文件），保留原有 `render.pack` / `render.pipelines`，在 Ditto 设置里指向 `bin\hustler.exe` 即可。
+   - 若尚未生成 `hustler.exe`，无需安装 Rust，直接运行 `core\MAKE.cmd` 并输入你自己的 `game_scarlett_master.exe` 所在目录即可在本地生成 `hustler.exe`。
 5. 在 **主页** 选择画质预设，首次游玩（或更新驱动后）点击 **编译管线**，然后点击 **启动游戏**。
 
 游戏内快捷键：
