@@ -1,5 +1,6 @@
 //! What the window shows, as files (PNG) for whoever asks: the test scenes ([`crate::scene`]).
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use zlib_rs::crc32::crc32;
@@ -18,6 +19,11 @@ struct Wish {
 }
 
 static WISHES: Mutex<Vec<Wish>> = Mutex::new(Vec::new());
+static ANY_PENDING: AtomicBool = AtomicBool::new(false);
+
+fn sync_pending(all: &[Wish]) {
+    ANY_PENDING.store(all.iter().any(|w| !w.taken), Ordering::Release);
+}
 
 fn wishes() -> MutexGuard<'static, Vec<Wish>> {
     WISHES.lock().unwrap_or_else(PoisonError::into_inner)
@@ -39,32 +45,63 @@ fn want_after(path: &Path, delay: u64) -> u64 {
     let mut all = wishes();
     all.retain(|w| w.path != path);
     all.push(Wish { path: path.to_owned(), from, taken: false, done: None });
+    sync_pending(&all);
     from
+}
+
+/// Cancels a pending picture request for `path` (for example after a timeout).
+pub fn cancel(path: &Path) {
+    let mut all = wishes();
+    all.retain(|w| w.path != path);
+    sync_pending(&all);
 }
 
 /// How it went with the picture for `path`: said once, and nothing before the file is written.
 pub fn there(path: &Path) -> Option<Result<(), String>> {
     let mut all = wishes();
     let i = all.iter().position(|w| w.path == path && w.done.is_some())?;
-    all.remove(i).done
+    let done = all.remove(i).done;
+    sync_pending(&all);
+    done
 }
 
 /// Whether somebody waits for frame `n`.
 pub(super) fn wanted(n: u64) -> bool {
+    if !ANY_PENDING.load(Ordering::Acquire) {
+        return false;
+    }
     wishes().iter().any(|w| !w.taken && w.from <= n)
 }
 
 /// Frame `n`: its size and its texels (red, green, blue), or why there is none of it.
+#[allow(dead_code)]
 pub(super) fn give(n: u64, picture: Result<([u32; 2], Vec<u8>), String>) {
+    give_encoded(n, Box::new(move || picture));
+}
+
+/// Frame `n`: runs pixel conversion and PNG encoding on the `pc-picture` worker thread so
+/// HDR10 PQ->sRGB work never stalls the present thread.
+pub(super) fn give_encoded(n: u64, decode: Box<dyn FnOnce() -> Result<([u32; 2], Vec<u8>), String> + Send>) {
     let paths: Vec<_> = {
         let mut all = wishes();
-        all.iter_mut().filter(|w| !w.taken && w.from <= n).map(|w| (w.taken = true, w.path.clone()).1).collect()
+        let taken: Vec<_> = all.iter_mut().filter(|w| !w.taken && w.from <= n).map(|w| (w.taken = true, w.path.clone()).1).collect();
+        sync_pending(&all);
+        taken
     };
-    // (Packing it takes longer than a frame.)
+    if paths.is_empty() {
+        return;
+    }
+    // (Packing and HDR conversion take longer than a frame.)
     let write = move || {
-        let file = picture.map(|(size, texels)| png(size, &texels));
+        let file = decode().map(|(size, texels)| png(size, &texels));
+        if let Err(ref e) = file {
+            tracing::warn!("PC renderer: a picture of the window could not be encoded: {e}");
+        }
         for path in paths {
             let done = file.as_ref().map_err(Clone::clone).and_then(|file| std::fs::write(&path, file).map_err(|e| e.to_string()));
+            if let Err(ref e) = done {
+                tracing::warn!(path = %path.display(), "PC renderer: could not write picture PNG: {e}");
+            }
             if let Some(w) = wishes().iter_mut().find(|w| w.path == path && w.taken) {
                 w.done = Some(done);
             }

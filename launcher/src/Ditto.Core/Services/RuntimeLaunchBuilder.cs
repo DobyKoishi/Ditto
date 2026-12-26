@@ -8,6 +8,32 @@ namespace Ditto.Core.Services;
 public static class RuntimeLaunchBuilder
 {
     public const string GameExecutableName = "game_scarlett_master.exe";
+    public const ulong ModernRenderPackMinPrograms = 35_000;
+
+    public static ulong? ReadRenderPackProgramCount(string packPath)
+    {
+        if (string.IsNullOrWhiteSpace(packPath) || !File.Exists(packPath)) return null;
+        try
+        {
+            using var fs = File.OpenRead(packPath);
+            if (fs.Length < 16) return null;
+            Span<byte> header = stackalloc byte[16];
+            var read = fs.Read(header);
+            if (read < 16) return null;
+            if (!header[..8].SequenceEqual("HUSTLER2"u8)) return null;
+            return System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(header[8..16]);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public static bool IsLegacyRenderPack(string packPath)
+    {
+        var count = ReadRenderPackProgramCount(packPath);
+        return count.HasValue && count.Value < ModernRenderPackMinPrograms;
+    }
 
     public static RuntimeKind DetectRuntimeKind(string? runtimeExePath)
     {

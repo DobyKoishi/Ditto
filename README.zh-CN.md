@@ -7,7 +7,7 @@
 <p align="center">
   面向 Windows x64 的 Xbox Series 兼容层，自带原生 WinUI 3 桌面界面。
   <br />
-  <strong>v0.7.0</strong> · Windows 10/11 x64 · GPL-3.0-or-later · <a href="README.md">English</a>
+  <strong>v0.7.1</strong> · Windows 10/11 x64 · GPL-3.0-or-later · <a href="README.md">English</a>
 </p>
 
 <p align="center">
@@ -62,7 +62,7 @@ Ditto 用于在 Windows 10/11 x64 上原生运行受支持的 Xbox Series 游戏
 
 ## 下载与快速上手
 
-1. 前往 [Releases](https://github.com/DobyKoishi/Ditto/releases/latest) 下载 **`Ditto-v0.7.0-win-x64.zip`**（可配合 `SHA256SUMS.txt` 校验完整性）。
+1. 前往 [Releases](https://github.com/DobyKoishi/Ditto/releases/latest) 下载 **`Ditto-v0.7.1-win-x64.zip`**（可配合 `SHA256SUMS.txt` 校验完整性）。
 2. 解压到非 `Program Files` 目录（例如 `D:\Ditto\`）。
 3. 确保已安装 [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0)（Windows App Runtime 已随包自带）。
 4. 打开 `Ditto.exe`：
@@ -76,6 +76,12 @@ Ditto 用于在 Windows 10/11 x64 上原生运行受支持的 Xbox Series 游戏
 游戏内快捷键：
 - **F9**：性能监控面板
 - **F10**：游戏内设置菜单
+
+## v0.7.1 更新内容
+
+- **修复拍照模式 PNG 保存**：将 `XAppCaptureTakeScreenshotResult` 从 1028 字节修正为准确的 252 字节（`[u8; 250]` + `u16` 标志位），修复按下快门时的栈越界；等待 PNG 落盘后再返回结果，将 HDR10 PQ 转 sRGB 移至 `pc-picture` 工作线程避免阻塞呈现线程，补充 `R16G16B16A16_FLOAT` scRGB 回退，并在绘制 F9/F10 叠加层之前抓帧。
+- **检测旧版 `render.pack`**：在 **系统** 页读取 `HUSTLER2` 文件头的着色器程序数量，对低于 35,000 个程序的旧包提示通过 `ditto_packer.exe` 重建，以应用阴影瓦片屏障与图集修复、消除背景方块渲染错误。
+- **空闲零锁开销**：在每帧检查待处理截图队列前增加原子标志位，避免无截图请求时加锁。
 
 ## v0.7.0 更新内容
 

@@ -516,6 +516,7 @@ public static class StringsZhCn
         ["SystemPackBuildButton"] = "生成着色器包",
         ["SystemPackRebuildButton"] = "重新生成着色器包",
         ["SystemPackStatusBuilt"] = "着色器包已就绪",
+        ["SystemPackStatusLegacy"] = "检测到旧版着色器包，建议点击重新生成以修复阴影方块",
         ["SystemPackStatusMissing"] = "尚未生成着色器包",
         ["SystemPackBuilding"] = "正在生成 render.pack",
         ["SystemPackDone"] = "render.pack 生成完成",

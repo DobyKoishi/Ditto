@@ -129,16 +129,18 @@ public static class SystemHealthService
         var coreDir = RuntimeLibraryService.ResolveRuntimeBinDirectory(config.Paths.RuntimeExe);
         if (kind == RuntimeKind.Ditto || Directory.Exists(coreDir))
         {
-            var hasPack = File.Exists(Path.Combine(coreDir, "render.pack"));
+            var packPath = Path.Combine(coreDir, "render.pack");
+            var hasPack = File.Exists(packPath);
+            var isLegacyPack = hasPack && RuntimeLaunchBuilder.IsLegacyRenderPack(packPath);
             var hasPipelines = File.Exists(Path.Combine(coreDir, "render.pipelines"));
             var hasPipelinesGz = File.Exists(Path.Combine(coreDir, "render.pipelines.gz"));
             var hasGameDll = File.Exists(Path.Combine(coreDir, "hustler_game.dll"));
             var hasD3D12 = File.Exists(Path.Combine(coreDir, "D3D12", "D3D12Core.dll"));
             var hasBuilder = builderExe is not null;
             var hasPacker = RuntimeLaunchBuilder.TryFindPackerExe(config.Paths.RuntimeExe) is not null;
-            var allCore = hasPack && hasGameDll && hasD3D12;
+            var allCore = hasPack && !isLegacyPack && hasGameDll && hasD3D12;
             var packLabel = hasPack
-                ? Ok()
+                ? (isLegacyPack ? (isZh ? "旧版(建议重建)" : "Legacy (rebuild)") : Ok())
                 : (hasPacker ? (isZh ? "待生成" : "Ready to build") : Missing());
             var pipeLabel = hasPipelines
                 ? Ok()

@@ -177,7 +177,10 @@ public sealed partial class SystemPage : Page, ISearchTargetPage
         if (hasPack)
         {
             var mb = new FileInfo(packPath).Length / (1024.0 * 1024.0);
-            PackStatusText.Text = $"{_vm.Loc.Get("SystemPackStatusBuilt")} ({mb:0.0} MB)";
+            var statusKey = RuntimeLaunchBuilder.IsLegacyRenderPack(packPath)
+                ? "SystemPackStatusLegacy"
+                : "SystemPackStatusBuilt";
+            PackStatusText.Text = $"{_vm.Loc.Get(statusKey)} ({mb:0.0} MB)";
             PackActionBtn.Content = _vm.Loc.Get("SystemPackRebuildButton");
         }
         else

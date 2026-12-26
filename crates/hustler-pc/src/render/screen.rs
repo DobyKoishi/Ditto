@@ -237,14 +237,6 @@ impl State {
                 white: chain.white,
             };
             self.pass.draw(&self.device, &list, n as u32, *view, size, shows, &laid)?;
-            for pane in &panes {
-                let sheet = Sheet::of(&mut self.sheets, &self.device, pane, self.air.fence.GetCompletedValue());
-                let laid = sheet.and_then(|at| self.pass.lay(&self.device, &list, shows, pane, at, chain.white));
-                // (The picture is shown without it, then.)
-                if let Err(why) = laid {
-                    note(&mut self.whys, format!("a panel: {why}"));
-                }
-            }
             let mut now = Use::Target;
             let read = if self.shots.wants(frame) {
                 barrier(&list, buffer, now, Use::CopiedFrom);
@@ -253,6 +245,20 @@ impl State {
             } else {
                 None
             };
+            if !panes.is_empty() {
+                if matches!(now, Use::CopiedFrom) {
+                    barrier(&list, buffer, now, Use::Target);
+                    now = Use::Target;
+                }
+                for pane in &panes {
+                    let sheet = Sheet::of(&mut self.sheets, &self.device, pane, self.air.fence.GetCompletedValue());
+                    let laid = sheet.and_then(|at| self.pass.lay(&self.device, &list, shows, pane, at, chain.white));
+                    // (The picture is shown without it, then.)
+                    if let Err(why) = laid {
+                        note(&mut self.whys, format!("a panel: {why}"));
+                    }
+                }
+            }
             barrier(&list, buffer, now, Use::Shown);
             read
         };
@@ -908,18 +914,17 @@ impl Shots for Asked {
     }
 
     fn take(&self, frame: u64, shot: Shot) {
-        let [width, height] = shot.size.map(|n| n as usize);
-        let order = if shot.format == DXGI_FORMAT_B8G8R8A8_UNORM { [2, 1, 0] } else { [0, 1, 2] };
-        let texels = plain(&shot).map(|rows| {
-            let rows = rows.chunks(shot.pitch).take(height).flat_map(|row| row[..4 * width].chunks_exact(4));
-            rows.flat_map(|t| order.map(|c| t[c])).collect()
-        });
-        let why = || format!("a picture of format {} is not written down", shot.format.0);
-        pictures::give(frame, texels.map(|texels| (shot.size, texels)).ok_or_else(why));
+        pictures::give_encoded(
+            frame,
+            Box::new(move || {
+                let why = || format!("a picture of format {} is not written down", shot.format.0);
+                plain_rgb(&shot).map(|texels| (shot.size, texels)).ok_or_else(why)
+            }),
+        );
     }
 }
 
-/// The picture with eight bits a colour, as an ordinary screen would show it.
+#[cfg(test)]
 fn plain(shot: &Shot) -> Option<Vec<u8>> {
     match shot.format {
         DXGI_FORMAT_R8G8B8A8_UNORM | DXGI_FORMAT_B8G8R8A8_UNORM => Some(shot.rows.clone()),
@@ -934,6 +939,80 @@ fn plain(shot: &Shot) -> Option<Vec<u8>> {
         }
         _ => None,
     }
+}
+
+/// The picture as tightly packed 8-bit RGB, as an ordinary screen would show it.
+fn plain_rgb(shot: &Shot) -> Option<Vec<u8>> {
+    let [width, height] = shot.size.map(|n| n as usize);
+    match shot.format {
+        DXGI_FORMAT_R8G8B8A8_UNORM | DXGI_FORMAT_B8G8R8A8_UNORM => {
+            let order = if shot.format == DXGI_FORMAT_B8G8R8A8_UNORM { [2, 1, 0] } else { [0, 1, 2] };
+            let mut out = Vec::with_capacity(width * height * 3);
+            for row in shot.rows.chunks(shot.pitch).take(height) {
+                let row = row.get(..4 * width)?;
+                for t in row.chunks_exact(4) {
+                    out.extend_from_slice(&order.map(|c| t[c]));
+                }
+            }
+            Some(out)
+        }
+        DXGI_FORMAT_R10G10B10A2_UNORM => {
+            let white = f64::from(shot.white);
+            let mut out = Vec::with_capacity(width * height * 3);
+            for row in shot.rows.chunks(shot.pitch).take(height) {
+                let row = row.get(..4 * width)?;
+                for w in row.chunks_exact(4) {
+                    let w = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+                    let c = [w & 1023, w >> 10 & 1023, w >> 20 & 1023].map(|c| f64::from(c) / 1023.0);
+                    let rgb = if white > 0.0 { dimmed(c, white) } else { c }.map(|c| (c * 255.0).round() as u8);
+                    out.extend_from_slice(&rgb);
+                }
+            }
+            Some(out)
+        }
+        DXGI_FORMAT_R16G16B16A16_FLOAT => {
+            let scale = if shot.white > 0.0 { 80.0 / f64::from(shot.white) } else { 1.0 };
+            let mut out = Vec::with_capacity(width * height * 3);
+            for row in shot.rows.chunks(shot.pitch).take(height) {
+                let row = row.get(..8 * width)?;
+                for px in row.chunks_exact(8) {
+                    let rgb = [0, 2, 4].map(|i| {
+                        let bits = u16::from_le_bytes([px[i], px[i + 1]]);
+                        let v = (f64::from(f16_to_f32(bits)) * scale).clamp(0.0, 1.0).powf(1.0 / 2.2);
+                        (v * 255.0).round() as u8
+                    });
+                    out.extend_from_slice(&rgb);
+                }
+            }
+            Some(out)
+        }
+        _ => None,
+    }
+}
+
+fn f16_to_f32(bits: u16) -> f32 {
+    let sign = u32::from(bits >> 15) << 31;
+    let exp = (bits >> 10) & 0x1F;
+    let frac = u32::from(bits & 0x03FF);
+    let out = if exp == 0 {
+        if frac == 0 {
+            sign
+        } else {
+            let mut e = -14i32;
+            let mut m = frac;
+            while (m & 0x0400) == 0 {
+                m <<= 1;
+                e -= 1;
+            }
+            let m = m & 0x03FF;
+            sign | (((e + 127) as u32) << 23) | (m << 13)
+        }
+    } else if exp == 0x1F {
+        sign | (0xFF << 23) | (frac << 13)
+    } else {
+        sign | ((u32::from(exp) + (127 - 15)) << 23) | (frac << 13)
+    };
+    f32::from_bits(out)
 }
 
 /// A colour for a screen in HDR as an ordinary one shows it, where white is `white` nits: brighter ones are white.

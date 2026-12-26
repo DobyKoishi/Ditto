@@ -516,6 +516,7 @@ public static class StringsEn
         ["SystemPackBuildButton"] = "Build shader pack",
         ["SystemPackRebuildButton"] = "Rebuild shader pack",
         ["SystemPackStatusBuilt"] = "Shader pack ready",
+        ["SystemPackStatusLegacy"] = "Legacy shader pack detected; rebuild recommended to fix shadow block artifacts",
         ["SystemPackStatusMissing"] = "Shader pack not built yet",
         ["SystemPackBuilding"] = "Building render.pack",
         ["SystemPackDone"] = "render.pack built successfully",

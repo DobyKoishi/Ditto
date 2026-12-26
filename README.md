@@ -7,7 +7,7 @@
 <p align="center">
   A tuned Windows x64 Xbox Series compatibility layer with a native WinUI 3 desktop interface.
   <br />
-  <strong>v0.7.0</strong> · Windows 10/11 x64 · GPL-3.0-or-later · <a href="README.zh-CN.md">简体中文</a>
+  <strong>v0.7.1</strong> · Windows 10/11 x64 · GPL-3.0-or-later · <a href="README.zh-CN.md">简体中文</a>
 </p>
 
 <p align="center">
@@ -62,7 +62,7 @@ Common matched settings across all runs:
 
 ## Download & Quick Start
 
-1. Download **`Ditto-v0.7.0-win-x64.zip`** from the [Releases](https://github.com/DobyKoishi/Ditto/releases/latest) page (verify with `SHA256SUMS.txt` if desired).
+1. Download **`Ditto-v0.7.1-win-x64.zip`** from the [Releases](https://github.com/DobyKoishi/Ditto/releases/latest) page (verify with `SHA256SUMS.txt` if desired).
 2. Extract to a folder outside `Program Files` (for example `D:\Ditto\`).
 3. Ensure the [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0) is installed. Windows App Runtime is already bundled with the app.
 4. Open `Ditto.exe`:
@@ -76,6 +76,12 @@ Common matched settings across all runs:
 While playing:
 - **F9**: performance overlay
 - **F10**: in-game settings menu
+
+## What's New in v0.7.1
+
+- **Photo Mode PNG capture fix**: Corrected `XAppCaptureTakeScreenshotResult` from 1028 bytes to the exact 252-byte Xbox GDK layout (`[u8; 250]` + `u16` flag), fixing stack corruption during shutter capture. Waits for the PNG write before returning, moves HDR10 PQ-to-sRGB conversion off the present thread onto the `pc-picture` worker, adds `R16G16B16A16_FLOAT` scRGB fallback, and captures before drawing F9/F10 overlays.
+- **Legacy `render.pack` detection**: Checks the `HUSTLER2` header program count on **System** and recommends rebuilding legacy packs (< 35,000 programs) with `ditto_packer.exe` so shadow-tile barrier and atlas fixes apply and background block artifacts are resolved.
+- **Zero-overhead idle screenshot check**: Adds an atomic pending flag before locking the capture queue each frame.
 
 ## What's New in v0.7.0
 

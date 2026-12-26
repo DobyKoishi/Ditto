@@ -684,4 +684,43 @@ public sealed class CoreTests
             if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
         }
     }
+
+    [Fact]
+    public void RuntimeLaunchBuilder_DetectsLegacyRenderPackProgramCount()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "ditto-pack-hdr-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(dir);
+            var legacy = Path.Combine(dir, "legacy.pack");
+            var modern = Path.Combine(dir, "modern.pack");
+            var invalid = Path.Combine(dir, "invalid.pack");
+
+            static void WritePackHeader(string path, ReadOnlySpan<byte> magic, ulong count)
+            {
+                var buf = new byte[16];
+                magic.CopyTo(buf);
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(buf.AsSpan(8, 8), count);
+                File.WriteAllBytes(path, buf);
+            }
+
+            WritePackHeader(legacy, "HUSTLER2"u8, 27_997);
+            WritePackHeader(modern, "HUSTLER2"u8, 38_088);
+            WritePackHeader(invalid, "BADMAGIC"u8, 1_000);
+
+            Assert.Equal(27_997UL, RuntimeLaunchBuilder.ReadRenderPackProgramCount(legacy));
+            Assert.True(RuntimeLaunchBuilder.IsLegacyRenderPack(legacy));
+
+            Assert.Equal(38_088UL, RuntimeLaunchBuilder.ReadRenderPackProgramCount(modern));
+            Assert.False(RuntimeLaunchBuilder.IsLegacyRenderPack(modern));
+
+            Assert.Null(RuntimeLaunchBuilder.ReadRenderPackProgramCount(invalid));
+            Assert.False(RuntimeLaunchBuilder.IsLegacyRenderPack(invalid));
+            Assert.Null(RuntimeLaunchBuilder.ReadRenderPackProgramCount(Path.Combine(dir, "missing.pack")));
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        }
+    }
 }
