@@ -430,10 +430,14 @@ pub const SETTINGS: &[Setting] = &[
         about: "Output size the title renders at: its window, its back buffers and the targets sized from the output. Takes effect at the next start; the game must be restarted.",
         target: Target::OutputSize { width_at: 0x654, height_at: 0x658 },
         choices: &[
+            c("5120x2160", size(5120, 2160)),
             c("5120x1440", size(5120, 1440)),
+            c("3840x2400", size(3840, 2400)),
             c("3840x2160", size(3840, 2160)),
             c("3840x1600", size(3840, 1600)),
+            c("3840x1080", size(3840, 1080)),
             c("3440x1440", size(3440, 1440)),
+            c("2880x1800", size(2880, 1800)),
             c("2560x1600", size(2560, 1600)),
             c("2560x1440", size(2560, 1440)),
             c("2560x1080", size(2560, 1080)),
@@ -511,7 +515,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "dlss_preset",
         page: Page::Picture,
         label: "DLSS preset",
-        about: "NVIDIA DLSS model preset from A to O (the usual lettered presets). E is the default; applies to DLSS and DLAA. Switches live.",
+        about: "NVIDIA DLSS model preset (M recommended Gen-2, L Ultra Perf, K/J Gen-1, E legacy CNN). Switches live.",
         target: Target::DlssPreset,
         choices: &[
             c("A", 1.0),
@@ -1054,9 +1058,13 @@ mod tests {
             // Only offer unlisted sizes covered by the hosted ultrawide/16:10 patches.
             if !title_lists(w, h) {
                 let allowed = [
+                    (5120, 2160),
                     (5120, 1440),
+                    (3840, 2400),
                     (3840, 1600),
+                    (3840, 1080),
                     (3440, 1440),
+                    (2880, 1800),
                     (2560, 1600),
                     (2560, 1080),
                     (1920, 1200),

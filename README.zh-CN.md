@@ -7,7 +7,7 @@
 <p align="center">
   面向 Windows x64 的 Xbox Series 兼容层，自带原生 WinUI 3 桌面界面。
   <br />
-  <strong>v0.7.2</strong> · Windows 10/11 x64 · GPL-3.0-or-later · <a href="README.md">English</a>
+  <strong>v0.7.3</strong> · Windows 10/11 x64 · GPL-3.0-or-later · <a href="README.md">English</a>
 </p>
 
 <p align="center">
@@ -62,7 +62,7 @@ Ditto 用于在 Windows 10/11 x64 上原生运行受支持的 Xbox Series 游戏
 
 ## 下载与快速上手
 
-1. 前往 [Releases](https://github.com/DobyKoishi/Ditto/releases/latest) 下载 **`Ditto-v0.7.2-win-x64.zip`**（可配合 `SHA256SUMS.txt` 校验完整性）。
+1. 前往 [Releases](https://github.com/DobyKoishi/Ditto/releases/latest) 下载 **`Ditto-v0.7.3-win-x64.zip`**（可配合 `SHA256SUMS.txt` 校验完整性）。
 2. 解压到非 `Program Files` 目录（例如 `D:\Ditto\`）。
 3. 确保已安装 [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0)（Windows App Runtime 已随包自带）。
 4. 打开 `Ditto.exe`：
@@ -76,6 +76,12 @@ Ditto 用于在 Windows 10/11 x64 上原生运行受支持的 Xbox Series 游戏
 游戏内快捷键：
 - **F9**：性能监控面板
 - **F10**：游戏内设置菜单
+
+## v0.7.3 更新内容
+
+- **新增 4K 16:10 等分辨率**：在运行核心与启动器中同步新增 `3840x2400`（4K+ 16:10）、`2880x1800`（2.8K 16:10）、`5120x2160`（5K 超宽 21:9）与 `3840x1080`（DFHD 32:9）。
+- **新增宽高比联动筛选与直白标注**：在 **显示** 页「输出分辨率」上方加入 **宽高比** 选择器（全部比例 / `16:9` / `16:10` / `21:9 / 24:10` / `32:9`），切换时自动筛选列表并匹配最接近的清晰度档位；分辨率选项直接标注档位与比例（如 `3840×2400 · 4K+ (16:10)`），旧配置 `default` 显示为 `跟随主机档位 (默认)`。
+- **精简并明确 DLSS 超分与 RR 预设**：移除模糊的「默认」以及多余的 `A`–`D`、`F`–`I`、`N`、`O` 超分预设，仅保留 `M (推荐 · 2代均衡)`、`L (超高性能优化)`、`K (1代 · 锐利)`、`J (1代 · 稳定)`、`E (旧版 CNN)`；`rr_preset` 将 `default` 明确标注为 `自动 (580+ 用 F，旧用 E)` 并按 `F` / `E` / `D` 排序说明。
 
 ## v0.7.2 更新内容
 

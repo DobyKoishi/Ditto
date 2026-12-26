@@ -9,8 +9,11 @@ public static class SettingCatalog
     public static readonly string[] ResolutionChoices =
     [
         "default",
-        "5120x1440", "3840x2160", "3840x1600", "3440x1440", "2560x1600",
-        "2560x1440", "2560x1080", "1920x1200", "1920x1080", "1664x936", "1280x720"
+        "5120x2160", "5120x1440",
+        "3840x2400", "3840x2160", "3840x1600", "3840x1080",
+        "3440x1440", "2880x1800",
+        "2560x1600", "2560x1440", "2560x1080",
+        "1920x1200", "1920x1080", "1664x936", "1280x720"
     ];
 
     public static readonly IReadOnlyList<SettingDefinition> All =
@@ -21,7 +24,7 @@ public static class SettingCatalog
         new("upscaler_mode", SettingSection.Picture, "upscaling", "set_upscaler_mode", "desc_upscaler_mode",
             ["default", "native", "ultra quality", "quality", "balanced", "performance", "ultra performance"], "quality", SettingApplyTiming.Reset, "high", "medium", "low", "LARP_UPSCALER_SCALE"),
         new("dlss_preset", SettingSection.Picture, "upscaling", "set_dlss_preset", "desc_dlss_preset",
-            ["default", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O"], "M", SettingApplyTiming.Live, "low", "none", "none", "LARP_DLSS_PRESET"),
+            ["M", "L", "K", "J", "E"], "M", SettingApplyTiming.Live, "low", "none", "none", "LARP_DLSS_PRESET"),
         new("upscaler_sharpener", SettingSection.Picture, "upscaling", "set_upscaler_sharpener", "desc_upscaler_sharpener",
             ["default", "rcas", "cas", "nis"], "cas", SettingApplyTiming.Live, "none", "none", "none", "LARP_SHARPENER"),
         new("upscaler_sharpening", SettingSection.Picture, "upscaling", "set_upscaler_sharpening", "desc_upscaler_sharpening",
@@ -41,7 +44,7 @@ public static class SettingCatalog
         new("ray_reconstruction", SettingSection.Picture, "rt", "set_ray_reconstruction", "desc_ray_reconstruction",
             SwitchChoices, "on", SettingApplyTiming.Live, "medium", "medium", "low", "LARP_RR"),
         new("rr_preset", SettingSection.Picture, "rt", "set_rr_preset", "desc_rr_preset",
-            ["default", "D", "E", "F"], "default", SettingApplyTiming.Live, "low", "none", "none", "LARP_RR_PRESET"),
+            ["default", "F", "E", "D"], "default", SettingApplyTiming.Live, "low", "none", "none", "LARP_RR_PRESET"),
         new("rr_hit_filter", SettingSection.Picture, "rt", "set_rr_hit_filter", "desc_rr_hit_filter",
             ["default", "bilateral3", "nearest", "legacy"], "bilateral3", SettingApplyTiming.Live, "none", "none", "none", "LARP_RR_HIT_FILTER"),
         new("raw_reflections", SettingSection.Picture, "rt", "set_raw_reflections", "desc_raw_reflections",

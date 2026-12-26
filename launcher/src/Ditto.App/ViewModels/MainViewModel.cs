@@ -217,7 +217,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public void ShowPreviewUpdatePopup()
     {
         const string sampleNotes =
-            "**Ditto v0.7.3** fixes in-game Photo Mode PNG export, adds legacy `render.pack` detection, and improves update handling.\n\n" +
+            "**Ditto v0.7.4** fixes in-game Photo Mode PNG export, adds legacy `render.pack` detection, and improves update handling.\n\n" +
             "### What's New\n" +
             "- **Auto-check & in-app update**: Checks GitHub Releases on startup and shows a bottom-right changelog popup with SHA-256 verification and one-click apply.\n" +
             "- **Photo Mode PNG capture fix**: Corrected `XAppCaptureTakeScreenshotResult` to the exact 252-byte Xbox GDK layout and moved HDR10 conversion off the present thread.\n" +
@@ -231,12 +231,12 @@ public sealed class MainViewModel : INotifyPropertyChanged
         UpdateResult = new UpdateCheckResult(
             UpdateCheckStatus.UpdateAvailable,
             UpdateCheckService.CurrentVersion,
-            "v0.7.3",
-            "Ditto v0.7.3",
+            "v0.7.4",
+            "Ditto v0.7.4",
             sampleNotes,
             "https://github.com/DobyKoishi/Ditto/releases/latest",
-            "Ditto-v0.7.3-win-x64.zip",
-            "https://github.com/DobyKoishi/Ditto/releases/latest/download/Ditto-v0.7.3-win-x64.zip",
+            "Ditto-v0.7.4-win-x64.zip",
+            "https://github.com/DobyKoishi/Ditto/releases/latest/download/Ditto-v0.7.4-win-x64.zip",
             null,
             "https://github.com/DobyKoishi/Ditto/releases/latest/download/SHA256SUMS.txt");
         IsUpdatePopupVisible = true;

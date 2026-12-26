@@ -9,8 +9,8 @@
 
             <Grid ColumnSpacing="16">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="1.15*" />
-                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="1.28*" />
+                    <ColumnDefinition Width="0.92*" />
                 </Grid.ColumnDefinitions>
 
                 <Border x:Name="ScreenCard" Grid.Column="0" Style="{StaticResource DittoCardStyle}" VerticalAlignment="Top">
@@ -27,7 +27,7 @@
                                 <Grid ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="176" />
+                                        <ColumnDefinition Width="168" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Grid.Column="0" Text="{Binding Loc.DisplayMonitorLabel}" FontSize="13" FontWeight="Medium" VerticalAlignment="Center" />
                                     <ComboBox x:Name="MonitorCombo" Grid.Column="1" HorizontalAlignment="Stretch" SelectionChanged="MonitorCombo_SelectionChanged" />

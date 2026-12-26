@@ -166,7 +166,7 @@ public sealed partial class GraphicsPage : Page, ISearchTargetPage
                     _vm,
                     item,
                     includeDescription: false,
-                    controlWidth: 224,
+                    controlWidth: 244,
                     clickableLabelInspect: true);
                 stack.Children.Add(row);
                 _rowMap[item.Key] = (row, expander);

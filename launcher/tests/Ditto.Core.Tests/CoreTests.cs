@@ -373,8 +373,16 @@ public sealed class CoreTests
         Assert.Equal("Quality", SettingValueFormatter.FormatValue("upscaler_mode", "quality", false));
         Assert.Equal("AMD CAS", SettingValueFormatter.FormatValue("upscaler_sharpener", "cas", true));
         Assert.Equal("无边框全屏", SettingValueFormatter.FormatValue("display_mode", "borderless", true));
-        Assert.Equal("预设 M", SettingValueFormatter.FormatValue("dlss_preset", "M", true));
-        Assert.Equal("Preset M", SettingValueFormatter.FormatValue("dlss_preset", "M", false));
+        Assert.Equal("M (推荐 · 2代均衡)", SettingValueFormatter.FormatValue("dlss_preset", "M", true));
+        Assert.Equal("M (Rec · Gen-2)", SettingValueFormatter.FormatValue("dlss_preset", "M", false));
+        Assert.Contains("3840×2400", SettingValueFormatter.FormatValue("resolution", "3840x2400", true));
+        Assert.Contains("16:10", SettingValueFormatter.FormatValue("resolution", "3840x2400", true));
+        Assert.Equal("16:10", SettingValueFormatter.GetAspectRatioCategory("3840x2400"));
+        Assert.Equal("3840x2400", SettingValueFormatter.PickClosestResolutionForAspect("3840x2160", "16:10"));
+        Assert.DoesNotContain("A", SettingCatalog.Find("dlss_preset")!.Choices);
+        Assert.DoesNotContain("default", SettingCatalog.Find("dlss_preset")!.Choices);
+        Assert.Contains("580+", SettingValueFormatter.FormatValue("rr_preset", "default", true));
+        Assert.Contains("580+", SettingValueFormatter.FormatValue("rr_preset", "default", false));
         Assert.True(SettingValueFormatter.IsSliderSetting("upscaler_sharpening"));
         Assert.True(SettingValueFormatter.IsSliderSetting("gamma"));
         Assert.True(SettingValueFormatter.IsSliderSetting("first_person_fov"));

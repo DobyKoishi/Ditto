@@ -39,7 +39,7 @@ public sealed record StagedUpdateResult(
 
 public static class UpdateCheckService
 {
-    public const string CurrentVersion = "0.7.2";
+    public const string CurrentVersion = "0.7.3";
     public const string DefaultRepoSlug = "DobyKoishi/Ditto";
 
     private static readonly HttpClient Http = CreateClient();

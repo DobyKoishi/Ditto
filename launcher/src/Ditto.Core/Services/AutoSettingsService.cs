@@ -99,7 +99,7 @@ public static class AutoSettingsService
         var enableUltrawide = (long)monW * 9 > (long)monH * 17;
 
         var resolution = PickResolution(monW, monH, vram < 8.5);
-        var is4K = resolution is "3840x2160" or "3840x1600" or "5120x1440";
+        var is4K = resolution is "3840x2400" or "3840x2160" or "3840x1600" or "5120x2160" or "5120x1440";
 
         var upscaler = isRtx ? "dlss" : "fsr";
         var upscalerMode = is4K && vram < 15.5 ? "balanced" : "quality";

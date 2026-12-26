@@ -100,6 +100,8 @@ public sealed class LocalizationService : INotifyPropertyChanged
     public string DisplayTitle => Get(nameof(DisplayTitle));
     public string DisplaySubtitle => Get(nameof(DisplaySubtitle));
     public string DisplayScreenSection => Get(nameof(DisplayScreenSection));
+    public string DisplayAspectRatioLabel => Get(nameof(DisplayAspectRatioLabel));
+    public string DisplayAspectRatioDesc => Get(nameof(DisplayAspectRatioDesc));
     public string DisplayMonitorLabel => Get(nameof(DisplayMonitorLabel));
     public string DisplayUltrawideLabel => Get(nameof(DisplayUltrawideLabel));
     public string DisplayHdrSection => Get(nameof(DisplayHdrSection));

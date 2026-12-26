@@ -7,7 +7,7 @@
 <p align="center">
   A tuned Windows x64 Xbox Series compatibility layer with a native WinUI 3 desktop interface.
   <br />
-  <strong>v0.7.2</strong> · Windows 10/11 x64 · GPL-3.0-or-later · <a href="README.zh-CN.md">简体中文</a>
+  <strong>v0.7.3</strong> · Windows 10/11 x64 · GPL-3.0-or-later · <a href="README.zh-CN.md">简体中文</a>
 </p>
 
 <p align="center">
@@ -62,7 +62,7 @@ Common matched settings across all runs:
 
 ## Download & Quick Start
 
-1. Download **`Ditto-v0.7.2-win-x64.zip`** from the [Releases](https://github.com/DobyKoishi/Ditto/releases/latest) page (verify with `SHA256SUMS.txt` if desired).
+1. Download **`Ditto-v0.7.3-win-x64.zip`** from the [Releases](https://github.com/DobyKoishi/Ditto/releases/latest) page (verify with `SHA256SUMS.txt` if desired).
 2. Extract to a folder outside `Program Files` (for example `D:\Ditto\`).
 3. Ensure the [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0) is installed. Windows App Runtime is already bundled with the app.
 4. Open `Ditto.exe`:
@@ -76,6 +76,12 @@ Common matched settings across all runs:
 While playing:
 - **F9**: performance overlay
 - **F10**: in-game settings menu
+
+## What's New in v0.7.3
+
+- **4K 16:10 and expanded resolutions**: Added `3840x2400` (4K+ 16:10), `2880x1800` (2.8K 16:10), `5120x2160` (5K2K 21:9), and `3840x1080` (DFHD 32:9) to both the runtime (`larp-game`) and launcher.
+- **Aspect ratio selector & clearer labels**: Added an **Aspect ratio** filter (`All Ratios`, `16:9`, `16:10`, `21:9 / 24:10`, `32:9`) above **Resolution** on **Display** that filters the list and switches to the closest matching tier. Resolution entries now include tier and aspect ratio (for example `3840×2400 · 4K+ (16:10)`), and `default` explicitly reads as `Profile Default`.
+- **Simplified DLSS SR & RR presets**: Removed obsolete DLSS SR preset letters (`A`–`D`, `F`–`I`, `N`, `O`) and ambiguous `default`, keeping `M` (Recommended Gen-2), `L` (Ultra Perf), `K` (Gen-1 Crisp), `J` (Gen-1 Stable), and `E` (Legacy CNN). Clarified `rr_preset` labels so `default` explicitly explains `Auto (F 580+, else E)` alongside `F`, `E`, and `D`.
 
 ## What's New in v0.7.2
 

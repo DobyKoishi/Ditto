@@ -36,7 +36,7 @@ public static class SearchIndexService
     {
         ["upscaler"] = "dlss fsr taau 超分 超分辨率 缩放 upscaling",
         ["upscaler_mode"] = "quality balanced performance dlaa native 质量 平衡 性能 超分档位",
-        ["dlss_preset"] = "dlss sr preset transformer cnn letter 预设",
+        ["dlss_preset"] = "dlss sr preset transformer cnn m l k j e 预设",
         ["upscaler_sharpener"] = "rcas cas nis sharpen 锐化 滤镜",
         ["upscaler_sharpening"] = "sharpen strength slider 锐化强度",
         ["taa"] = "anti aliasing antialiasing 抗锯齿",
@@ -61,7 +61,7 @@ public static class SearchIndexService
         ["depth_of_field"] = "dof 景深",
         ["vignette"] = "corner dark 暗角",
         ["color_filter"] = "yellow tint filter 去黄滤镜 色彩",
-        ["resolution"] = "1080p 1440p 4k 2k 分辨率 输出",
+        ["resolution"] = "1080p 1440p 4k 4k+ 2k 2.5k 2.8k 5k 16:9 16:10 21:9 32:9 3840x2400 2560x1600 5120x2160 aspect ratio 宽高比 比例 分辨率 输出",
         ["display_mode"] = "borderless fullscreen windowed 全屏 无边框 窗口",
         ["hdr"] = "hdr10 bt2020 pq 高动态范围",
         ["frame_rate"] = "fps cap limit 帧率上限 锁帧",
