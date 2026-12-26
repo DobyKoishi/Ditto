@@ -82,6 +82,12 @@ impl Program {
     }
 }
 
+/// How many previously drawn pipelines to pre-warm at startup for a retention cap of `most`.
+/// Pre-warms 100% of `most` (bounded by the number of previously drawn pipelines).
+pub(crate) fn ahead_count(before_len: usize, most: usize) -> usize {
+    before_len.min(most)
+}
+
 impl Programs {
     pub(crate) fn new(pipelines: Pipelines, describe: Describe, wait: Duration) -> Programs {
         Programs { pipelines, describe, by_object: RwLock::default(), wait, drawn: None, counts: Counts::default(), failed: Mutex::default() }
@@ -92,9 +98,11 @@ impl Programs {
         Programs { drawn, ..self }
     }
 
-    /// Makes what was drawn with in earlier runs, the first of `before` first, and leaves room for what is new. (Behind what a draw waits for.)
-    pub(crate) fn ahead(&self, before: &[Wanted]) {
-        before.iter().take(self.pipelines.most() * 3 / 4).for_each(|(of, quad)| drop(self.pipelines.prepare(of, *quad)));
+    /// Makes what was drawn with in earlier runs, the first of `before` first, up to 100% of `most`. (Behind what a draw waits for.)
+    pub(crate) fn ahead(&self, before: &[Wanted]) -> usize {
+        let count = ahead_count(before.len(), self.pipelines.most());
+        before.iter().take(count).for_each(|(of, quad)| drop(self.pipelines.prepare(of, *quad)));
+        count
     }
 
     /// Has the driver compile what is in this PC's own list ([`super::met`]) and not kept yet: some pipelines more after each run. How many that were.
@@ -213,5 +221,60 @@ impl Programs {
             self.pipelines.kept(),
             self.drawn.as_ref().map_or(0, Drawn::len)
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ahead_count;
+    use crate::render::pipelines::{KEPT, STAYS, kept_with, stays_with};
+
+    #[test]
+    fn startup_prewarm_schedules_full_most_budget() {
+        // When fewer pipelines were drawn previously than `most`, pre-warm all of them.
+        assert_eq!(ahead_count(0, 16_384), 0);
+        assert_eq!(ahead_count(4_500, 16_384), 4_500);
+        // When previously drawn pipelines equal or exceed `most`, pre-warm 100% of `most` (not 75%).
+        assert_eq!(ahead_count(8_192, 8_192), 8_192);
+        assert_eq!(ahead_count(20_000, 16_384), 16_384);
+        assert_eq!(ahead_count(5_000, 0), 0);
+    }
+
+    #[test]
+    fn retention_limits_scale_safely_with_system_ram() {
+        // Windows `ullTotalPhys` reports slightly below nominal installed RAM (~900 MiB reserved).
+        let reported = |gb: u64| (gb << 30) - (900 << 20);
+
+        // Lower-RAM systems remain conservative.
+        assert_eq!(kept_with(0), 2560);
+        assert_eq!(kept_with(reported(8)), 2560);
+        assert_eq!(kept_with(12 << 30), 2560);
+        assert_eq!(kept_with(reported(16)), 5120);
+        assert_eq!(kept_with(18 << 30), 5120);
+
+        // High-RAM systems (>= 24-32 GiB) receive raised retention caps to prevent mid-game eviction stalls.
+        assert_eq!(kept_with(reported(24)), 3 * KEPT);
+        assert_eq!(kept_with(reported(32)), 4 * KEPT);
+        assert_eq!(kept_with(reported(48)), 6 * KEPT);
+        assert_eq!(kept_with(reported(64)), 8 * KEPT);
+        assert_eq!(kept_with(reported(128)), 8 * KEPT);
+
+        // Retention turn counts (`stays_with`) stay conservative on <= 16 GiB and increase on >= 24 GiB.
+        assert_eq!(stays_with(0), STAYS);
+        assert_eq!(stays_with(reported(8)), STAYS);
+        assert_eq!(stays_with(reported(16)), STAYS);
+        assert_eq!(stays_with(reported(24)), STAYS * 2);
+        assert_eq!(stays_with(reported(32)), 600);
+        assert_eq!(stays_with(reported(48)), 900);
+        assert_eq!(stays_with(reported(64)), 900);
+
+        // Verify monotonicity and safety lower bound across all RAM tiers.
+        let samples = [0, reported(8), 12 << 30, reported(16), 18 << 30, reported(24), reported(32), reported(48), reported(64), u64::MAX];
+        for pair in samples.windows(2) {
+            assert!(kept_with(pair[0]) <= kept_with(pair[1]), "kept_with must be monotonic");
+            assert!(stays_with(pair[0]) <= stays_with(pair[1]), "stays_with must be monotonic");
+            assert!(stays_with(pair[0]) >= STAYS, "stays_with must never drop below STAYS");
+        }
+        assert!(stays_with(u64::MAX) >= STAYS);
     }
 }

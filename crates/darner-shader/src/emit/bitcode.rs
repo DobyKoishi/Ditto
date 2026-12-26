@@ -103,6 +103,12 @@ enum TypeDef {
     Func(Ty, Vec<Ty>),
 }
 
+pub(crate) enum LdsState {
+    Absent,
+    Valid { global: V, dwords: u32 },
+    Unsupported,
+}
+
 /// A value: a global variable, a function, a module constant, or an
 /// instruction result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -314,9 +320,62 @@ pub(crate) struct Module {
     no_helper_lanes: bool,
     /// Blocks of a pixel program whose quads run together, as the lowering knows ([`opt::lean`]).
     whole_quad: std::collections::HashSet<usize>,
+    /// Whether this module was transformed by `pair_lanes` (Wave64 -> paired lanes in Wave32).
+    pub(crate) lane_pairs: bool,
 }
 
 impl Module {
+    pub(super) fn func_name(&self, f: u32) -> &str {
+        self.funcs
+            .get(f as usize)
+            .map(|func| func.name.as_str())
+            .unwrap_or("")
+    }
+
+    /// Byte size of all group-shared allocations as serialized in the module.
+    #[cfg(test)]
+    pub(crate) fn group_shared_bytes(&self) -> u32 {
+        self.globals
+            .iter()
+            .filter(|g| g.space == 3)
+            .map(|g| {
+                let TypeDef::Array(n, elem) = self.types[g.ty.0 as usize] else {
+                    unreachable!("group shared memory is emitted as a dword array");
+                };
+                assert_eq!(self.types[elem.0 as usize], TypeDef::Int(32));
+                n * 4
+            })
+            .sum()
+    }
+
+    pub(crate) fn resolve_lds_state(&self) -> LdsState {
+        let mut found: Option<(u32, u32)> = None;
+        for (idx, g) in self.globals.iter().enumerate() {
+            if g.space != 3 {
+                continue;
+            }
+            if found.is_some() || g.init.is_some() || g.name != "lds" {
+                return LdsState::Unsupported;
+            }
+            let TypeDef::Array(len, elem_ty) = self.types[g.ty.0 as usize] else {
+                return LdsState::Unsupported;
+            };
+            if len == 0 || self.types[elem_ty.0 as usize] != TypeDef::Int(32) {
+                return LdsState::Unsupported;
+            }
+            if self.types[g.ptr.0 as usize] != TypeDef::Ptr(g.ty, 3) {
+                return LdsState::Unsupported;
+            }
+            found = Some((idx as u32, len));
+        }
+        match found {
+            None => LdsState::Absent,
+            Some((idx, dwords)) => LdsState::Valid {
+                global: V::Global(idx),
+                dwords,
+            },
+        }
+    }
     /// Block `b` of a pixel program runs for whole quads.
     pub fn mark_whole_quad(&mut self, b: usize) {
         self.whole_quad.insert(b);
@@ -760,6 +819,32 @@ impl Module {
     /// How `block` ends, once it does.
     pub fn term(&self, block: usize) -> Option<Term> {
         self.blocks[block].term
+    }
+
+    /// Removes instructions matching `pred` from `blocks[block].body`.
+    pub(crate) fn remove_body_insts(&mut self, block: usize, pred: impl Fn(u32) -> bool) {
+        self.blocks[block].body.retain(|&id| !pred(id));
+    }
+
+    /// Replaces every use of `old` across all instructions, phis, and terminators.
+    pub(crate) fn replace_uses(&mut self, old: V, new: V) {
+        if old == new {
+            return;
+        }
+        for inst in &mut self.insts {
+            map_operands(&mut inst.op, |v| {
+                if *v == old {
+                    *v = new;
+                }
+            });
+        }
+        for blk in &mut self.blocks {
+            if let Some(Term::CondBr(cond, _, _)) = &mut blk.term
+                && *cond == old
+            {
+                *cond = new;
+            }
+        }
     }
 
     pub fn md_str(&mut self, s: &str) -> Md {

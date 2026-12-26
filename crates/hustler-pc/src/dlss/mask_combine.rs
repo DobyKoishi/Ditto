@@ -12,6 +12,7 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::core::Interface;
 
 use super::compile::{self, STATE_COMMON, STATE_CS_SRV, STATE_CS_UAV};
+use super::retire;
 use crate::d3d::err;
 
 const GROUP: u32 = 8;
@@ -224,7 +225,8 @@ pub(crate) fn prepare() {
 }
 
 pub(crate) fn clear() {
-    *OUTPUTS.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    let old = OUTPUTS.lock().unwrap_or_else(PoisonError::into_inner).take();
+    retire::defer(old);
 }
 
 fn ensure_outputs(device: &ID3D12Device, size: [u32; 2], color_format: DXGI_FORMAT) -> Result<Outputs, String> {
@@ -244,7 +246,8 @@ fn ensure_outputs(device: &ID3D12Device, size: [u32; 2], color_format: DXGI_FORM
         mask: compile::create_committed_2d(device, size, DXGI_FORMAT_R8_UNORM, uav)?,
         color: compile::create_committed_2d(device, size, color_format, uav)?,
     };
-    *OUTPUTS.lock().unwrap_or_else(PoisonError::into_inner) = Some(out.clone());
+    let old = OUTPUTS.lock().unwrap_or_else(PoisonError::into_inner).replace(out.clone());
+    retire::defer(old);
     Ok(out)
 }
 

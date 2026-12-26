@@ -1,0 +1,121 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  guardrails:
+    name: Repository Guardrails
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run guardrail checks (localization symmetry, zero U+2014, portable CPU target)
+        run: python3 .github/scripts/check_guardrails.py
+
+  launcher:
+    name: Launcher Tests & Build (.NET 8 WinUI 3)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Restore & test Ditto.Core
+        run: dotnet test launcher/tests/Ditto.Core.Tests/Ditto.Core.Tests.csproj -c Release -v minimal
+
+      - name: Build Ditto.App (win-x64 self-contained)
+        run: dotnet build launcher/src/Ditto.App/Ditto.App.csproj -c Release -r win-x64 --self-contained true -v minimal
+
+  rust-unit-tests:
+    name: Rust Headless Unit Tests
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test headless workspace crates (no GPU / game files required)
+        shell: bash
+        run: |
+          cargo test --lib \
+            -p darner-archive \
+            -p darner-pack \
+            -p hustler-input \
+            -p hustler-sound \
+            -p larp-core \
+            -p larp-deflate \
+            -p larp-game \
+            -p larp-loader \
+            -p larp-opus
+
+      - name: Test darner-shader (headless unit tests)
+        shell: bash
+        run: |
+          cargo test -p darner-shader --lib -- \
+            --skip emit::buffer_tests:: \
+            --skip emit::lower::perm:: \
+            --skip emit::lower::rayquery:: \
+            --skip emit::rect::
+
+      - name: Test larp-formats (headless unit tests)
+        shell: bash
+        run: |
+          cargo test -p larp-formats --lib -- \
+            --skip bcpack::parity::cache_identity_matches_the_reference
+
+      - name: Test hustler-pc headless unit tests
+        shell: bash
+        run: |
+          cargo test -p hustler-pc --lib -- \
+            --skip d3d:: \
+            --skip engine::textures:: \
+            --skip dlss::ngx::tests::no_library_is_an_error_and_not_a_crash \
+            --skip dlss::ngx::tests::dlss_is_there_beside_frame_generation \
+            --skip dlss::ngx::tests::the_card_makes_a_picture_large \
+            --skip render::ahead:: \
+            --skip render::barriers_cost:: \
+            --skip render::buffers:: \
+            --skip render::card:: \
+            --skip render::clock:: \
+            --skip render::compiled:: \
+            --skip render::driver:: \
+            --skip render::field:: \
+            --skip render::files::tests:: \
+            --skip render::files_card:: \
+            --skip render::formats:: \
+            --skip render::kept:: \
+            --skip render::layouts:: \
+            --skip render::looks::tests::a_thread_that_stands_still_keeps_its_number \
+            --skip render::mapper:: \
+            --skip render::objects::tests:: \
+            --skip render::pipelines:: \
+            --skip render::prepare::tests:: \
+            --skip render::rays::tests:: \
+            --skip render::recorder::tests:: \
+            --skip render::rootsig:: \
+            --skip render::sampler_places:: \
+            --skip render::screen::tests:: \
+            --skip render::space:: \
+            --skip render::submit::tests:: \
+            --skip render::textures:: \
+            --skip render::views:: \
+            --skip system::capture::tests::take_screenshot_populates_id_and_sdr_flag \
+            --skip system::store::tests::the_files_begin_as_they_always_did

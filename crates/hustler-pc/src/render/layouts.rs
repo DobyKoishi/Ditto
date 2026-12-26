@@ -19,6 +19,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 use super::decode::Part;
 use super::fast::Map;
 use super::textures::Tex;
+use super::twins;
 
 /// A layout a texture of ours can have.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -34,7 +35,13 @@ pub(crate) enum Layout {
 }
 
 impl Layout {
-    fn api(self) -> D3D12_BARRIER_LAYOUT {
+    /// Whether this layout is legal on a `D3D12_COMMAND_LIST_TYPE_COMPUTE` command list.
+    #[inline]
+    pub(crate) const fn is_compute_legal(self) -> bool {
+        matches!(self, Layout::Home | Layout::Written)
+    }
+
+    pub(crate) fn api(self) -> D3D12_BARRIER_LAYOUT {
         match self {
             Layout::Home => D3D12_BARRIER_LAYOUT_COMMON,
             Layout::Written => D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS,
@@ -60,6 +67,17 @@ impl Layout {
                 D3D12_BARRIER_ACCESS(D3D12_BARRIER_ACCESS_DEPTH_STENCIL_READ.0 | D3D12_BARRIER_ACCESS_SHADER_RESOURCE.0),
             ),
         }
+    }
+
+    /// Sync and access scopes for this layout, restricted to compute-legal flags on `COMPUTE` lists.
+    pub(crate) fn uses_for(self, compute: bool) -> (D3D12_BARRIER_SYNC, D3D12_BARRIER_ACCESS) {
+        if compute && matches!(self, Layout::Written) {
+            return (
+                D3D12_BARRIER_SYNC(D3D12_BARRIER_SYNC_COMPUTE_SHADING.0 | D3D12_BARRIER_SYNC_CLEAR_UNORDERED_ACCESS_VIEW.0),
+                D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
+            );
+        }
+        self.uses()
     }
 }
 
@@ -211,8 +229,9 @@ impl Pending {
 }
 
 /// One texture barrier.
-fn barrier(resource: usize, from: Layout, to: Layout, range: Option<Range>) -> D3D12_TEXTURE_BARRIER {
-    let ((before, wrote), (after, does)) = (from.uses(), to.uses());
+fn barrier_for(resource: usize, from: Layout, to: Layout, range: Option<Range>, compute: bool) -> D3D12_TEXTURE_BARRIER {
+    debug_assert!(!compute || (from.is_compute_legal() && to.is_compute_legal()));
+    let ((before, wrote), (after, does)) = (from.uses_for(compute), to.uses_for(compute));
     D3D12_TEXTURE_BARRIER {
         SyncBefore: before,
         SyncAfter: after,
@@ -261,10 +280,34 @@ fn put(list: &ID3D12GraphicsCommandList7, memory: bool, textures: &[D3D12_TEXTUR
 }
 
 /// Copies the parts of a texture whose twins take over, or give back.
-fn hand_over(list: &ID3D12GraphicsCommandList7, c: &Change) {
+/// For 2-plane depth+stencil textures, consults `planes` to elide redundant stencil-plane (plane 1) copies.
+fn hand_over(list: &ID3D12GraphicsCommandList7, c: &Change, planes: &mut twins::Planes) {
     let [mips, slices] = c.of;
+    let stencil_elided = if c.twins[1] != 0 {
+        let into = c.to == Layout::Written;
+        let whole_stencil = c.range.is_none_or(|r| {
+            r.mips == [0, mips] && r.slices == [0, slices] && r.planes[0] <= 1 && r.planes[0] + r.planes[1] >= 2
+        });
+        if !whole_stencil {
+            planes.lost(c.resource);
+            false
+        } else if into {
+            let (need, since) = planes.enter(c.resource);
+            twins::count(true, need, since);
+            !need && twins::twin_same()
+        } else {
+            let need = planes.leave(c.resource);
+            twins::count(false, need, None);
+            !need && twins::twin_same()
+        }
+    } else {
+        false
+    };
     for i in c.parts().each(mips, slices) {
         let (plane, of_plane) = (i as u32 / (mips * slices), i as u32 % (mips * slices));
+        if plane == 1 && stencil_elided {
+            continue;
+        }
         let place = |resource: usize, part: u32| D3D12_TEXTURE_COPY_LOCATION {
             // SAFETY: as in [`barrier`].
             pResource: unsafe { std::mem::transmute::<usize, std::mem::ManuallyDrop<Option<ID3D12Resource>>>(resource) },
@@ -292,10 +335,10 @@ impl Change {
     }
 
     /// The barriers of the twins for its part.
-    fn of_twins(&self, from: Layout, to: Layout) -> impl Iterator<Item = D3D12_TEXTURE_BARRIER> {
+    fn of_twins(&self, from: Layout, to: Layout, compute: bool) -> impl Iterator<Item = D3D12_TEXTURE_BARRIER> {
         let (twins, of, parts) = (self.twins, self.range, self.parts());
         (parts.planes[0]..parts.planes[0] + parts.planes[1])
-            .map(move |plane| barrier(twins[plane as usize], from, to, of.map(|r| Range { planes: [0, 1], ..r })))
+            .map(move |plane| barrier_for(twins[plane as usize], from, to, of.map(|r| Range { planes: [0, 1], ..r }), compute))
     }
 
     /// Whether the two have a subresource in common (of the same texture).
@@ -329,6 +372,8 @@ pub(crate) struct Tracker {
     pending: Pending,
     /// What was written before must be seen by what comes.
     memory: bool,
+    /// Per-list stencil-plane equivalence tracker for depth+stencil twins.
+    planes: twins::Planes,
     pub(crate) counts: Counts,
 }
 
@@ -437,6 +482,13 @@ impl Tracker {
             self.bound.extend_from_slice(targets);
         }
         for b in targets {
+            let res = windows::core::Interface::as_raw(&b.tex.resource) as usize;
+            match b.layout {
+                Layout::Depth => self.planes.used(res, twins::DEPTH_WRITE),
+                Layout::Target => self.planes.used(res, twins::RENDER_TARGET),
+                Layout::DepthRead => self.planes.used(res, twins::DEPTH_READ),
+                _ => {}
+            }
             self.entry(&b.tex);
             let state = self.states.get_mut(&b.tex.id).expect("just there");
             Self::turn(&mut self.pending, &mut self.memory, state, b.range, |_| b.layout);
@@ -479,9 +531,16 @@ impl Tracker {
 
     /// The list being recorded copies something into the texture.
     pub(crate) fn wrote(&mut self, tex: &Arc<Tex>) {
+        let res = windows::core::Interface::as_raw(&tex.resource) as usize;
+        self.planes.used(res, twins::COPY_WRITE);
         if tex.in_place.is_some() {
             self.entry(tex).wrote = true;
         }
+    }
+
+    /// A shader command with UAV bindings ran on this list: any stencil twin currently in UAV layout may have been modified.
+    pub(crate) fn uav_written(&mut self) {
+        self.planes.stored_unseen();
     }
 
     /// The textures the list may have written so far (since this was last asked) that the title's processor reads in place ([`Tex::in_place`]).
@@ -492,6 +551,7 @@ impl Tracker {
 
     /// A list begins: what the engine said of textures in this segment holds for it too.
     pub(crate) fn enter(&mut self) {
+        self.planes.clear();
         self.memory = true;
         self.settled = false;
         debug_assert!(self.pending.changes.is_empty());
@@ -519,6 +579,7 @@ impl Tracker {
 
     /// Nothing recorded in the list is worth running: it is as if it had not begun (nothing was sent, everything is at home).
     pub(crate) fn forget(&mut self) {
+        self.planes.clear();
         self.pending = Pending::default();
         self.memory = false;
     }
@@ -531,6 +592,7 @@ impl Tracker {
     /// A segment of the engine's ended (no list is open): it says anew what it wants of a texture from here on.
     pub(crate) fn segment(&mut self) {
         debug_assert!(self.states.values().all(|s| s.now.iter().all(|l| *l == Layout::Home)));
+        self.planes.clear();
         self.states.clear();
     }
 
@@ -539,9 +601,88 @@ impl Tracker {
     fn layout(&self, tex: &Tex, subresource: usize) -> Layout {
         self.states.get(&tex.id).map_or(Layout::Home, |s| s.now[subresource])
     }
+}
 
-    /// Puts the barriers that wait into the list.
+/// Compute-queue legality result for a [`Tracker`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ComputeLegality {
+    Legal,
+    BoundTargets,
+    DepthTwin,
+    LayoutIllegal,
+}
+
+impl Tracker {
+    /// Whether the tracker is legal for a `D3D12_COMMAND_LIST_TYPE_COMPUTE` command list.
+    ///
+    /// When `will_close_direct` is `true` (either no list is open, or an open `DIRECT` list will be
+    /// closed via `leave()` + `emit_for(false)` before `enter()` opens the fresh `COMPUTE` list),
+    /// bound targets, pending direct barriers, and current `now` layouts will all be cleanly
+    /// returned to `Layout::Home` on the closing `DIRECT` list; only textures with non-`Home` `want`
+    /// states will be transitioned by `enter()` on the new `COMPUTE` list.
+    pub(crate) fn compute_legality(&self, will_close_direct: bool) -> ComputeLegality {
+        if will_close_direct {
+            for s in self.states.values() {
+                let wants_non_home = s.want.iter().any(|l| *l != Layout::Home);
+                if !wants_non_home {
+                    continue;
+                }
+                if s.want.iter().any(|l| !l.is_compute_legal()) {
+                    return ComputeLegality::LayoutIllegal;
+                }
+                if s.tex.twins[0].is_some() || s.tex.twins[1].is_some() {
+                    return ComputeLegality::DepthTwin;
+                }
+            }
+            return ComputeLegality::Legal;
+        }
+        if !self.bound.is_empty() {
+            return ComputeLegality::BoundTargets;
+        }
+        for c in &self.pending.changes {
+            if c.hands_over() {
+                return ComputeLegality::DepthTwin;
+            }
+            if !c.from.is_compute_legal() || !c.to.is_compute_legal() {
+                return ComputeLegality::LayoutIllegal;
+            }
+        }
+        for s in self.states.values() {
+            if s.now.iter().any(|l| !l.is_compute_legal()) {
+                return ComputeLegality::LayoutIllegal;
+            }
+            let active = s.now.iter().any(|l| *l != Layout::Home) || s.want.iter().any(|l| *l != Layout::Home);
+            if !active {
+                continue;
+            }
+            if s.want.iter().any(|l| !l.is_compute_legal()) {
+                return ComputeLegality::LayoutIllegal;
+            }
+            if s.tex.twins[0].is_some() || s.tex.twins[1].is_some() {
+                return ComputeLegality::DepthTwin;
+            }
+        }
+        ComputeLegality::Legal
+    }
+
+    /// Whether all currently active textures, bound targets, and pending barriers are legal on an
+    /// already-open `D3D12_COMMAND_LIST_TYPE_COMPUTE` command list.
+    #[cfg(test)]
+    pub(crate) fn is_compute_legal(&self) -> bool {
+        self.compute_legality(false) == ComputeLegality::Legal
+    }
+}
+
+impl Tracker {
+
+    /// Puts the barriers that wait into a direct command list.
+    #[cfg(test)]
     pub(crate) fn emit(&mut self, list: &ID3D12GraphicsCommandList7) {
+        self.emit_for(list, false);
+    }
+
+    /// Puts the barriers that wait into the list (`compute`: `D3D12_COMMAND_LIST_TYPE_COMPUTE`).
+    pub(crate) fn emit_for(&mut self, list: &ID3D12GraphicsCommandList7, compute: bool) {
         if self.pending.changes.is_empty() && !self.memory {
             return;
         }
@@ -562,29 +703,30 @@ impl Tracker {
             self.scratch_before.clear();
             self.scratch_after.clear();
             for c in of {
+                debug_assert!(!compute || (!c.hands_over() && c.from.is_compute_legal() && c.to.is_compute_legal()));
                 if !c.hands_over() {
-                    self.scratch_before.push(barrier(c.resource, c.from, c.to, c.range));
+                    self.scratch_before.push(barrier_for(c.resource, c.from, c.to, c.range, compute));
                     continue;
                 }
                 match (c.from, c.to) {
                     (Layout::Written, to) => {
-                        self.scratch_before.extend(c.of_twins(Layout::Written, Layout::Home));
+                        self.scratch_before.extend(c.of_twins(Layout::Written, Layout::Home, compute));
                         if to != Layout::Home {
-                            self.scratch_after.push(barrier(c.resource, Layout::Home, to, c.range));
+                            self.scratch_after.push(barrier_for(c.resource, Layout::Home, to, c.range, compute));
                         }
                     }
                     (from, _) => {
                         if from != Layout::Home {
-                            self.scratch_before.push(barrier(c.resource, from, Layout::Home, c.range));
+                            self.scratch_before.push(barrier_for(c.resource, from, Layout::Home, c.range, compute));
                         }
-                        self.scratch_after.extend(c.of_twins(Layout::Home, Layout::Written));
+                        self.scratch_after.extend(c.of_twins(Layout::Home, Layout::Written, compute));
                     }
                 }
             }
             let hands = of.iter().filter(|c| c.hands_over()).count() as u64;
             self.counts.emitted += u64::from(put(list, self.memory && n == 0 || hands != 0, &self.scratch_before));
             if hands != 0 {
-                of.iter().filter(|c| c.hands_over()).for_each(|c| hand_over(list, c));
+                of.iter().filter(|c| c.hands_over()).for_each(|c| hand_over(list, c, &mut self.planes));
                 self.counts.handed += hands;
                 self.counts.emitted += u64::from(put(list, true, &self.scratch_after));
             }

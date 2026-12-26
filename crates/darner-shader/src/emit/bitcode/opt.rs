@@ -146,9 +146,26 @@ pub const ALL: u32 = MODULE | FIRST;
 /// `DARNER_OPT_MORE` adds, [`GUARDS`], and [`LICM`], asked for by its bit alone.
 pub const DEFAULT: u32 = ALL & !MORE & !LICM & !GUARDS;
 
+mod cbv_remat;
+mod finite_legacy_mul;
 mod guards;
 mod lean;
 mod more;
+mod pressure;
+mod wavec_barriers;
+
+/// Structural metadata supplied by `Shader::finish` to compute/wave32 passes.
+#[derive(Debug, Clone, Copy, Default)]
+#[allow(dead_code)]
+pub(crate) struct OptContext {
+    pub is_compute: bool,
+    pub is_mesh: bool,
+    pub threads: Option<[u32; 3]>,
+    pub wave_size: Option<u32>,
+    pub host_wave: u32,
+    pub title_lds_dwords: u32,
+    pub total_lds_dwords: u32,
+}
 
 /// `DARNER_LICM_CBUF`: which loop-invariant reads leave loops from blocks that run
 /// conditionally ([`Module::can_hoist`]): 1 (the default) constant buffer rows at constant
@@ -425,8 +442,14 @@ pub(super) struct Tree {
     pub(super) depth: Vec<usize>,
 }
 
+impl Tree {
+    pub(super) fn dominates(&self, a: usize, b: usize) -> bool {
+        dominates(&self.idom, a, b)
+    }
+}
+
 /// Whether block `a` dominates block `b` in the dominator tree `idom`.
-fn dominates(idom: &[usize], a: usize, b: usize) -> bool {
+pub(super) fn dominates(idom: &[usize], a: usize, b: usize) -> bool {
     if a >= idom.len() || b >= idom.len() || idom[a] == usize::MAX || idom[b] == usize::MAX {
         return false;
     }
@@ -724,26 +747,99 @@ impl Module {
                     break;
                 }
             }
+            if passes & FOLD != 0 {
+                self.run_finite_legacy_mul(passes);
+            }
         }
         if passes & DEAD != 0 {
             if !dead_clean {
                 let effects = effects.as_deref().expect("effects computed");
                 self.drop_dead_insts(effects);
             }
+            if passes & FOLD != 0 {
+                self.pass_w32_cbv_remat();
+            }
             self.drop_unused_functions();
             self.drop_unused_tables();
+        }
+    }
+
+    /// Runs `finite_legacy_mul` (up to 2 rounds) and cleans up any newly exposed dead/foldable IR.
+    fn run_finite_legacy_mul(&mut self, passes: u32) {
+        let mut flm_changed = false;
+        for _ in 0..2 {
+            if !self.simplify_finite_legacy_mul() {
+                break;
+            }
+            flm_changed = true;
+        }
+        if flm_changed {
+            for _ in 0..2 {
+                let effects = self.effects();
+                let mut changed = self.merge(passes, &effects);
+                let mut reached = None;
+                if passes & FOLD != 0 {
+                    changed |= self.retype_float_phis();
+                    changed |= self.prune();
+                    if passes & DEAD != 0 {
+                        reached = Some(self.drop_dead_insts(&effects));
+                    }
+                    changed |= self.simplify_cfg(reached);
+                }
+                if !changed {
+                    break;
+                }
+            }
         }
     }
 
     /// [`Self::optimise_in`] for the host: on AMD's (`amd`), whose driver can take the wrong
     /// side of a branch on `xor i1 c, true`, with [`FOLD`] every branch is on the plain
     /// condition, before the passes and again after them (a merge can leave a new negation).
+    #[allow(dead_code)]
     pub(crate) fn optimise_for(&mut self, passes: u32, wave32: bool, amd: bool) {
+        let ctx = OptContext {
+            host_wave: if wave32 { 32 } else { 0 },
+            ..OptContext::default()
+        };
+        self.optimise_for_ctx(passes, &ctx, amd);
+    }
+
+    /// [`Self::optimise_for`] with full shader stage/group metadata for Wave C barrier elimination.
+    pub(crate) fn optimise_for_ctx(&mut self, passes: u32, ctx: &OptContext, amd: bool) {
+        let wave32 = ctx.host_wave == 32;
         let plain = amd && passes & FOLD != 0;
         if plain {
             self.branch_on_plain_conditions();
         }
         self.optimise_in(passes, wave32);
+        if passes & (FOLD | DEAD) == (FOLD | DEAD)
+            && ctx.is_compute
+            && ctx.host_wave == 32
+            && !self.lane_pairs
+            && self.pass_wavec_barriers(ctx)
+        {
+            for _ in 0..3 {
+                let effects = self.effects();
+                let mut changed = self.merge(passes, &effects);
+                changed |= self.retype_float_phis();
+                changed |= self.prune();
+                let reached = Some(self.drop_dead_insts(&effects));
+                changed |= self.simplify_cfg(reached);
+                if !changed {
+                    break;
+                }
+            }
+            if self.pass_wavec_barriers_post(ctx) {
+                let effects = self.effects();
+                self.drop_dead_insts(&effects);
+            }
+            if passes & BARRIERS != 0 {
+                self.trim_wave32_lds(ctx);
+            }
+            self.drop_unused_functions();
+            self.drop_unused_tables();
+        }
         if plain && self.branch_on_plain_conditions() && passes & DEAD != 0 {
             self.optimise_in(DEAD, wave32);
         }
@@ -823,6 +919,10 @@ impl Module {
                     break;
                 }
             }
+            if passes & FOLD != 0 {
+                self.run_finite_legacy_mul(passes);
+                dead_clean = false;
+            }
         }
         if passes & (DIAMONDS | LINEAR) != 0 {
             self.more_blocks(passes);
@@ -832,6 +932,9 @@ impl Module {
             if !dead_clean {
                 let effects = self.effects();
                 self.drop_dead_insts(&effects);
+            }
+            if passes & FOLD != 0 {
+                self.pass_w32_cbv_remat();
             }
             self.drop_unused_functions();
             self.drop_unused_tables();

@@ -1307,3 +1307,108 @@ mod tiled_shadow_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod raw_reflection_tests {
+    use super::CODE;
+
+    /// The 4 shaders reading `s6` (`s_mov_b32 s97, s6` = 0xBEE1_0306) for raw reflection overrides.
+    const S6_SHADERS: [(usize, u64, &str); 4] = [
+        (5504, 0x5760_82ff_a6c8_171c, "SpatialFilter_Std"),
+        (14336, 0x0af3_8db4_05c5_9ec3, "SpatialFilter"),
+        (2304, 0x6721_298c_9635_0f88, "BilateralBlur"),
+        (8512, 0x425f_4f8e_ab8c_7578, "CS_TemporalResolve2_Opaque_FrameStatistics"),
+    ];
+
+    /// The 7 shaders reading `s7` (`s_mov_b32 s97, s7` = 0xBEE1_0307) for raw reflection overrides
+    /// (plus the 2 water ray-cycle shaders below which also read `s7`).
+    const S7_SHADERS: [(usize, u64, &str); 7] = [
+        (8768, 0xe827_beb1_db4e_c962, "CS_TemporalResolveOpaque_FrameStatistics"),
+        (3456, 0xeb2a_d04b_8505_73f6, "CS_RayBudgeting_Cull_RayBinning"),
+        (16512, 0xdba2_8495_e5b3_36c0, "MaterialMask"),
+        (12544, 0xaae9_fff3_0468_3566, "CS_RayPrePass_Opaque_SSR"),
+        (9472, 0xa722_cd79_7e15_a6b9, "OpaqueRayPrePass"),
+        (4800, 0x804f_9c3b_337e_69ad, "CS_TemporalResolveWater"),
+        (6016, 0x5457_de77_af45_e6a7, "CS_TemporalResolveAlpha"),
+    ];
+
+    /// The 2 water ray-cycle shaders rotating samples across `(frame >> 3) & 31` via primes 37 and 89.
+    const WATER_CYCLE_SHADERS: [(usize, u64, &str); 2] = [
+        (3968, 0xd28b_9c54_f7b3_33fa, "WaterRayPrePass_049459e0"),
+        (6592, 0xdc7f_bbab_bafa_d7e6, "WaterRayPrePass_11276d0c"),
+    ];
+
+    #[test]
+    fn all_eleven_raw_reflection_and_two_water_cycle_rules_are_registered_and_valid() {
+        for &(len, fnv, name) in &S6_SHADERS {
+            let entries: Vec<_> = CODE.iter().filter(|c| c.len == len && c.fnv == fnv).collect();
+            assert!(!entries.is_empty(), "{name} missing from CODE");
+            assert!(
+                entries.iter().any(|c| c.words.contains(&0xBEE1_0306)),
+                "{name} must load raw reflection flag from s6 (0xBEE1_0306)"
+            );
+            for c in entries {
+                assert!(c.every_host, "{name} raw reflection rule must apply on every host");
+                assert!(c.words.len() * 4 <= c.to - c.from, "{name} words exceed stretch");
+                assert!(c.to <= c.len, "{name} stretch exceeds program length");
+            }
+        }
+
+        for &(len, fnv, name) in &S7_SHADERS {
+            let entries: Vec<_> = CODE.iter().filter(|c| c.len == len && c.fnv == fnv).collect();
+            assert!(!entries.is_empty(), "{name} missing from CODE");
+            assert!(
+                entries.iter().any(|c| c.words.contains(&0xBEE1_0307)),
+                "{name} must load raw reflection / cycle count from s7 (0xBEE1_0307)"
+            );
+            for c in entries {
+                assert!(c.every_host, "{name} raw reflection rule must apply on every host");
+                assert!(c.words.len() * 4 <= c.to - c.from, "{name} words exceed stretch");
+                assert!(c.to <= c.len, "{name} stretch exceeds program length");
+            }
+        }
+
+        for &(len, fnv, name) in &WATER_CYCLE_SHADERS {
+            let entries: Vec<_> = CODE.iter().filter(|c| c.len == len && c.fnv == fnv).collect();
+            assert!(!entries.is_empty(), "{name} missing from CODE");
+            assert!(
+                entries.iter().any(|c| c.words.contains(&0x9365_A507)),
+                "{name} must encode s_mul_i32 s101, s7, 37 (0x9365_A507)"
+            );
+            assert!(
+                entries
+                    .iter()
+                    .any(|c| c.words.windows(2).any(|w| w == [0x9364_FF07, 0x0000_0059])),
+                "{name} must encode s_mul_i32 s100, s7, lit(89) (0x9364_FF07, 0x0000_0059)"
+            );
+            for c in entries {
+                assert!(c.every_host, "{name} water ray-cycle rule must apply on every host");
+                assert!(c.words.len() * 4 <= c.to - c.from, "{name} words exceed stretch");
+                assert!(c.to <= c.len, "{name} stretch exceeds program length");
+            }
+        }
+    }
+
+    #[test]
+    fn spatial_filter_raw_reflection_rules_follow_tiles_padding() {
+        for &(len, fnv, name) in &S6_SHADERS[..2] {
+            let mut last_tiles_head = None;
+            let mut raw_s6_idx = None;
+            for (i, c) in CODE.iter().enumerate() {
+                if c.len == len && c.fnv == fnv {
+                    if c.from == 0x1c && c.to == 0x20 && c.words == [0xBEE1_0306] {
+                        raw_s6_idx = Some(i);
+                    } else if c.from <= 0x1c && c.to > 0x1c {
+                        last_tiles_head = Some(i);
+                    }
+                }
+            }
+            let tiles_i = last_tiles_head.unwrap_or_else(|| panic!("{name} tiles head rule missing"));
+            let raw_i = raw_s6_idx.unwrap_or_else(|| panic!("{name} raw s6 rule missing"));
+            assert!(
+                raw_i > tiles_i,
+                "{name} raw reflection rule ({raw_i}) must come after tiles head rule ({tiles_i})"
+            );
+        }
+    }
+}

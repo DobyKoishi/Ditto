@@ -45,7 +45,7 @@ pub enum Target {
     /// to 1.
     Sharpening,
     /// Which sharpening filter runs on DLSS output (`larp_gpu::sharpen`):
-    /// 0 AMD RCAS (default), 1 AMD CAS.
+    /// 0 AMD RCAS, 1 AMD CAS (default).
     Sharpener,
     /// DLSS Ray Reconstruction: 0 off, 1 on.
     RayReconstruction,
@@ -101,6 +101,9 @@ pub enum Target {
     /// Which top corner the F9 performance overlay sits in
     /// (`larp_gpu::overlay::ask_panel_side`): 0 left, 1 right.
     PanelSide,
+    /// Default starting mode of the F9 performance overlay (`panels`):
+    /// 0 off, 1 simple, 2 full.
+    PerfOverlay,
     /// Cutscene letterbox bars (`hustler_pc::engine::cutscene_bars`): 0 hidden, 1 shown.
     CutsceneBars,
 }
@@ -114,7 +117,7 @@ impl Target {
             Target::Field { .. } | Target::OutputSize { .. } => None,
             Target::Upscaler => Some("off"),
             Target::UpscalerScale => Some("quality"),
-            Target::DlssPreset => Some("E"),
+            Target::DlssPreset => Some("M"),
             Target::Sharpening => Some("0.2"),
             Target::RayReconstruction => Some("off"),
             Target::RrPreset => Some("default"),
@@ -124,7 +127,7 @@ impl Target {
             Target::RtReflections => Some("off"),
             Target::NeuralRendering => Some("off"),
             Target::NeuralRenderingScale => Some("100%"),
-            Target::Sharpener => Some("rcas"),
+            Target::Sharpener => Some("cas"),
             Target::Reflex => Some("off"),
             Target::FrameWarp => Some("off"),
             Target::FrameGeneration => Some("off"),
@@ -137,6 +140,7 @@ impl Target {
             Target::Hdr => Some("off"),
             Target::DrawScale | Target::CrowdDensity | Target::TrafficDensity | Target::PanelScale => Some("100%"),
             Target::PanelSide => Some("right"),
+            Target::PerfOverlay => Some("off"),
             Target::CutsceneBars => Some("on"),
         }
     }
@@ -173,6 +177,7 @@ impl Target {
             | Target::TrafficDensity
             | Target::PanelScale
             | Target::PanelSide
+            | Target::PerfOverlay
             | Target::CutsceneBars => false,
         }
     }
@@ -386,6 +391,9 @@ const PANEL_SCALES: &[Choice] = &[
 /// The F9 overlay's corner.
 const PANEL_SIDES: &[Choice] = &[c("left", 0.0), c("right", 1.0)];
 
+/// The F9 overlay's starting mode.
+const PERF_OVERLAY_MODES: &[Choice] = &[c("off", 0.0), c("simple", 1.0), c("full", 2.0)];
+
 const DENSITY_SCALE: &[Choice] = &[
     c("0%", 0.0),
     c("10%", 0.10),
@@ -518,21 +526,11 @@ pub const SETTINGS: &[Setting] = &[
         about: "NVIDIA DLSS model preset (M recommended Gen-2, L Ultra Perf, K/J Gen-1, E legacy CNN). Switches live.",
         target: Target::DlssPreset,
         choices: &[
-            c("A", 1.0),
-            c("B", 2.0),
-            c("C", 3.0),
-            c("D", 4.0),
-            c("E", 5.0),
-            c("F", 6.0),
-            c("G", 7.0),
-            c("H", 8.0),
-            c("I", 9.0),
-            c("J", 10.0),
-            c("K", 11.0),
-            c("L", 12.0),
             c("M", 13.0),
-            c("N", 14.0),
-            c("O", 15.0),
+            c("L", 12.0),
+            c("K", 11.0),
+            c("J", 10.0),
+            c("E", 5.0),
         ],
         when: When::Now,
         env: Some("LARP_DLSS_PRESET"),
@@ -547,6 +545,7 @@ pub const SETTINGS: &[Setting] = &[
             c("off", 0.0),
             c("0.1", 0.1),
             c("0.2", 0.2),
+            c("0.25", 0.25),
             c("0.3", 0.3),
             c("0.4", 0.4),
             c("0.5", 0.5),
@@ -563,7 +562,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "upscaler_sharpener",
         page: Page::Picture,
         label: "DLSS sharpener",
-        about: "Sharpening filter used with DLSS: AMD RCAS (anti-ringing + denoise, default) or AMD CAS (contrast-adaptive micro-contrast). Switches live.",
+        about: "Sharpening filter used with DLSS: AMD CAS (contrast-adaptive micro-contrast, default) or AMD RCAS (anti-ringing + denoise). Switches live.",
         target: Target::Sharpener,
         choices: &[c("rcas", 0.0), c("cas", 1.0)],
         when: When::Now,
@@ -929,6 +928,16 @@ pub const SETTINGS: &[Setting] = &[
         env: Some("LARP_HUD_SIDE"),
     },
     Setting {
+        key: "perf_overlay",
+        page: Page::Picture,
+        label: "Performance overlay",
+        about: "Default starting mode of the F9 performance overlay: off, simple, or full.",
+        target: Target::PerfOverlay,
+        choices: PERF_OVERLAY_MODES,
+        when: When::Now,
+        env: Some("LARP_PERF_OVERLAY"),
+    },
+    Setting {
         key: "cutscene_bars",
         page: Page::Picture,
         label: "Cutscene bars",
@@ -1165,5 +1174,30 @@ mod tests {
             assert_eq!(s.env, Some(format!("LARP_{}", key.to_ascii_uppercase()).as_str()), "{key}");
             assert!(lines(s.about, 74) <= 2, "{key}: {}", s.about);
         }
+    }
+
+    #[test]
+    fn dlss_preset_sharpener_and_perf_overlay_match_catalog_defaults() {
+        let dlss = SETTINGS.iter().find(|s| s.key == "dlss_preset").unwrap();
+        let presets: Vec<_> = dlss.choices.iter().map(|c| (c.text, c.value)).collect();
+        assert_eq!(presets, [("M", 13.0), ("L", 12.0), ("K", 11.0), ("J", 10.0), ("E", 5.0)]);
+        assert_eq!(dlss.target.layer_default(), Some("M"));
+
+        let sharpener = SETTINGS.iter().find(|s| s.key == "upscaler_sharpener").unwrap();
+        assert_eq!(sharpener.target.layer_default(), Some("cas"));
+        let sharpener_choices: Vec<_> = sharpener.choices.iter().map(|c| c.text).collect();
+        assert_eq!(sharpener_choices, ["rcas", "cas"]);
+
+        let sharpening = SETTINGS.iter().find(|s| s.key == "upscaler_sharpening").unwrap();
+        assert!(sharpening.choices.iter().any(|c| c.text == "0.25" && (c.value - 0.25).abs() < 1e-6));
+
+        let overlay = SETTINGS.iter().find(|s| s.key == "perf_overlay").unwrap();
+        assert_eq!(overlay.page, Page::Picture);
+        assert_eq!(overlay.target, Target::PerfOverlay);
+        assert_eq!(overlay.target.layer_default(), Some("off"));
+        assert_eq!(overlay.env, Some("LARP_PERF_OVERLAY"));
+        assert!(overlay.label.len() < 32 && lines(overlay.about, 74) <= 2);
+        let overlay_choices: Vec<_> = overlay.choices.iter().map(|c| (c.text, c.value)).collect();
+        assert_eq!(overlay_choices, [("off", 0.0), ("simple", 1.0), ("full", 2.0)]);
     }
 }

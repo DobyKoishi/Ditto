@@ -13,7 +13,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use windows::Win32::Graphics::Direct3D12::*;
 
+use super::compile::{self, STATE_COMMON, STATE_COPY_DEST, STATE_COPY_SRC};
 use super::ngx::Ngx;
+use super::retire;
 
 pub(crate) const DLL_NAME: &str = "nvngx_dlssnr.dll";
 const FEATURE_CANDIDATES: [i32; 4] = [18, 14, 16, 17];
@@ -48,8 +50,8 @@ pub(crate) fn clamp_scale(scale: f32) -> f32 {
 pub(crate) fn set_enabled(on: bool) {
     let prev = ENABLED.swap(on, Relaxed);
     if !on && prev {
-        let mut guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
-        *guard = None;
+        let old = STATE.lock().unwrap_or_else(|e| e.into_inner()).take();
+        retire::defer(old);
     }
 }
 
@@ -99,23 +101,30 @@ fn give_up(why: String) {
     }
 }
 
+type BarrierState = (D3D12_BARRIER_SYNC, D3D12_BARRIER_ACCESS, D3D12_BARRIER_LAYOUT);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CopyResourceSlot {
+    Output,
+    Scratch,
+}
+
+fn copy_barrier_plan() -> ([(CopyResourceSlot, BarrierState, BarrierState); 2], [(CopyResourceSlot, BarrierState, BarrierState); 2]) {
+    let before_copy = [
+        (CopyResourceSlot::Output, STATE_COMMON, STATE_COPY_SRC),
+        (CopyResourceSlot::Scratch, STATE_COMMON, STATE_COPY_DEST),
+    ];
+    let after_copy = [
+        (CopyResourceSlot::Scratch, STATE_COPY_DEST, STATE_COMMON),
+        (CopyResourceSlot::Output, STATE_COPY_SRC, STATE_COMMON),
+    ];
+    (before_copy, after_copy)
+}
+
 fn make_copy(device: &ID3D12Device, desc: &D3D12_RESOURCE_DESC) -> Result<ID3D12Resource, String> {
-    let copy_desc = D3D12_RESOURCE_DESC {
-        MipLevels: 1,
-        Alignment: 0,
-        Layout: D3D12_TEXTURE_LAYOUT_UNKNOWN,
-        Flags: D3D12_RESOURCE_FLAG_NONE,
-        ..*desc
-    };
-    let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
-    let mut out: Option<ID3D12Resource> = None;
-    // SAFETY: plain committed resource matching the upscaled output texture.
-    unsafe {
-        device
-            .CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &copy_desc, D3D12_RESOURCE_STATE_COMMON, None, &mut out)
-            .map_err(|e| format!("NR copy resource failed: {e}"))?;
-    }
-    out.ok_or_else(|| "NR copy resource was null".to_owned())
+    let width = desc.Width.min(u64::from(u32::MAX)) as u32;
+    compile::create_committed_2d(device, [width, desc.Height], desc.Format, D3D12_RESOURCE_FLAG_NONE)
+        .map_err(|e| format!("NR copy resource failed: {e}"))
 }
 
 /// Evaluates DLSS 5 Neural Rendering in-place on `output` (already in `COMMON` state)
@@ -145,7 +154,7 @@ pub(crate) fn apply(
     let mut guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
     let needs_create = guard.as_ref().is_none_or(|h| h.size != scaled);
     if needs_create {
-        *guard = None;
+        retire::defer(guard.take());
         if let Err(why) = ngx.check_nr_available() {
             give_up(why);
             return Ok(false);
@@ -164,18 +173,27 @@ pub(crate) fn apply(
         *guard = Some(NrHandle { ngx: ngx.clone(), handle, size: scaled, copy });
     }
     let Some(state) = guard.as_ref() else { return Ok(false) };
+    let (before_copy, after_copy) = copy_barrier_plan();
+    let resolve = |slot| match slot {
+        CopyResourceSlot::Output => output,
+        CopyResourceSlot::Scratch => &state.copy,
+    };
+    let to_copy = before_copy.map(|(slot, before, after)| compile::texture_barrier(resolve(slot), before, after));
+    let to_common = after_copy.map(|(slot, before, after)| compile::texture_barrier(resolve(slot), before, after));
     // Copy finished upscaled output to scratch input before evaluating in-place.
-    // SAFETY: both textures are in COMMON state on this direct list and remain alive until GPU completion.
+    // SAFETY: both textures start in COMMON layout on this direct list and remain alive until GPU completion.
     unsafe {
+        compile::emit_texture_barriers(list, &to_copy);
         list.CopyResource(&state.copy, output);
+        compile::emit_texture_barriers(list, &to_common);
     }
     state.ngx.evaluate_nr_feature(list, state.handle, &state.copy, output, depth, motion, size, reset)?;
     Ok(true)
 }
 
 pub(crate) fn clear() {
-    let mut guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    *guard = None;
+    let old = STATE.lock().unwrap_or_else(|e| e.into_inner()).take();
+    retire::defer(old);
 }
 
 #[cfg(test)]
@@ -203,5 +221,33 @@ mod tests {
         std::fs::write(nr_dir.join(DLL_NAME), b"x").unwrap();
         assert_eq!(find_dll_dir(None, &program), Some(nr_dir));
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn copy_barriers_transition_from_common_to_copy_and_back() {
+        let (before_copy, after_copy) = copy_barrier_plan();
+        assert_eq!(
+            before_copy,
+            [
+                (CopyResourceSlot::Output, STATE_COMMON, STATE_COPY_SRC),
+                (CopyResourceSlot::Scratch, STATE_COMMON, STATE_COPY_DEST),
+            ]
+        );
+        assert_eq!(
+            after_copy,
+            [
+                (CopyResourceSlot::Scratch, STATE_COPY_DEST, STATE_COMMON),
+                (CopyResourceSlot::Output, STATE_COPY_SRC, STATE_COMMON),
+            ]
+        );
+        for (slot, before, after) in before_copy {
+            assert_eq!(before, STATE_COMMON);
+            let (_, back_before, back_after) = after_copy
+                .into_iter()
+                .find(|(s, _, _)| *s == slot)
+                .expect("matching return barrier");
+            assert_eq!(back_before, after);
+            assert_eq!(back_after, STATE_COMMON);
+        }
     }
 }

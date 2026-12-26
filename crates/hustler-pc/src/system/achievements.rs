@@ -6,9 +6,10 @@
 //! memory or IAT slots are patched, keeping external achievement DLLs compatible.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const MAX_PAYLOAD_BYTES: usize = 64 * 1024;
@@ -124,9 +125,11 @@ struct Store {
     quiet_until: Option<Instant>,
     entries: BTreeMap<u32, Entry>,
     toasts: VecDeque<UnlockToast>,
+    generation: u64,
 }
 
 static STATE: OnceLock<Mutex<Store>> = OnceLock::new();
+static SAVE_WORKER: OnceLock<Option<SaveWorker>> = OnceLock::new();
 static HAS_TOAST: AtomicBool = AtomicBool::new(false);
 static ENABLED: AtomicBool = AtomicBool::new(true);
 
@@ -174,7 +177,9 @@ pub(super) fn init(data_dir: &Path, title_id: u32) {
         quiet_import = store.quiet_until.is_some(),
         "achievements: offline tracker ready"
     );
-    *state().lock().unwrap_or_else(PoisonError::into_inner) = store;
+    let mut guard = state().lock().unwrap_or_else(PoisonError::into_inner);
+    store.generation = guard.generation;
+    *guard = store;
 }
 
 impl Store {
@@ -250,6 +255,9 @@ impl Store {
         }
         if self.maybe_award_platinum(now_ts, quiet) {
             dirty = true;
+        }
+        if dirty {
+            self.generation = self.generation.saturating_add(1);
         }
         dirty
     }
@@ -450,13 +458,162 @@ fn parse_store_entries(text: &str) -> Vec<(u32, Entry)> {
     out
 }
 
-fn write_atomic(path: &Path, content: &str) {
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+struct SaveSnapshot {
+    generation: u64,
+    json_path: PathBuf,
+    txt_path: PathBuf,
+    json: String,
+    txt: String,
+}
+
+#[derive(Default)]
+struct SaveQueue {
+    pending: Option<SaveSnapshot>,
+    queued_generation: u64,
+    #[cfg(test)]
+    in_flight: bool,
+    #[cfg(test)]
+    shutdown: bool,
+}
+
+struct SaveWorker {
+    state: Arc<(Mutex<SaveQueue>, Condvar)>,
+    #[cfg(test)]
+    handle: Mutex<Option<std::thread::JoinHandle<()>>>,
+}
+
+impl SaveWorker {
+    fn spawn() -> Option<Self> {
+        let state = Arc::new((Mutex::new(SaveQueue::default()), Condvar::new()));
+        let worker_state = Arc::clone(&state);
+        match std::thread::Builder::new().name("ditto-ach-save".into()).spawn(move || {
+            Self::worker_loop(worker_state);
+        }) {
+            Ok(_handle) => Some(Self {
+                state,
+                #[cfg(test)]
+                handle: Mutex::new(Some(_handle)),
+            }),
+            Err(err) => {
+                tracing::warn!(error = %err, "achievements: failed to spawn save worker thread");
+                None
+            }
+        }
     }
-    let tmp = path.with_extension("tmp");
-    if std::fs::write(&tmp, content).is_ok() {
-        let _ = std::fs::rename(&tmp, path);
+
+    fn enqueue(&self, snapshot: SaveSnapshot) -> bool {
+        let (lock, cvar) = &*self.state;
+        let mut queue = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        if snapshot.generation <= queue.queued_generation {
+            return false;
+        }
+        queue.queued_generation = snapshot.generation;
+        queue.pending = Some(snapshot);
+        cvar.notify_all();
+        true
+    }
+
+    fn worker_loop(state: Arc<(Mutex<SaveQueue>, Condvar)>) {
+        let (lock, cvar) = &*state;
+        loop {
+            let snapshot = {
+                let mut queue = lock.lock().unwrap_or_else(PoisonError::into_inner);
+                loop {
+                    if let Some(snap) = queue.pending.take() {
+                        #[cfg(test)]
+                        {
+                            queue.in_flight = true;
+                        }
+                        break snap;
+                    }
+                    #[cfg(test)]
+                    if queue.shutdown {
+                        return;
+                    }
+                    queue = cvar.wait(queue).unwrap_or_else(PoisonError::into_inner);
+                }
+            };
+
+            persist_snapshot(&snapshot);
+
+            #[cfg(test)]
+            {
+                let mut queue = lock.lock().unwrap_or_else(PoisonError::into_inner);
+                queue.in_flight = false;
+                if queue.pending.is_none() {
+                    cvar.notify_all();
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn flush(&self) {
+        let (lock, cvar) = &*self.state;
+        let mut queue = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        while queue.pending.is_some() || queue.in_flight {
+            queue = cvar.wait(queue).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+#[cfg(test)]
+impl Drop for SaveWorker {
+    fn drop(&mut self) {
+        let (lock, cvar) = &*self.state;
+        {
+            let mut queue = lock.lock().unwrap_or_else(PoisonError::into_inner);
+            queue.shutdown = true;
+            cvar.notify_all();
+        }
+        if let Some(handle) = self.handle.lock().unwrap_or_else(PoisonError::into_inner).take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn save_worker() -> Option<&'static SaveWorker> {
+    SAVE_WORKER.get_or_init(SaveWorker::spawn).as_ref()
+}
+
+fn temp_path_for(path: &Path) -> PathBuf {
+    let mut tmp: OsString = path.as_os_str().to_os_string();
+    tmp.push(".tmp");
+    PathBuf::from(tmp)
+}
+
+fn write_atomic(path: &Path, content: &str) -> std::io::Result<()> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = temp_path_for(path);
+    if let Err(err) = std::fs::write(&tmp, content) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+    if let Err(err) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+    Ok(())
+}
+
+fn persist_snapshot(snapshot: &SaveSnapshot) {
+    if let Err(err) = write_atomic(&snapshot.json_path, &snapshot.json) {
+        tracing::warn!(
+            path = %snapshot.json_path.display(),
+            generation = snapshot.generation,
+            error = %err,
+            "achievements: failed to persist json store"
+        );
+    }
+    if let Err(err) = write_atomic(&snapshot.txt_path, &snapshot.txt) {
+        tracing::warn!(
+            path = %snapshot.txt_path.display(),
+            generation = snapshot.generation,
+            error = %err,
+            "achievements: failed to persist txt mirror"
+        );
     }
 }
 
@@ -477,15 +634,19 @@ pub(super) fn on_token_request(method: &str, url: &str, body: &[u8]) {
         if !dirty {
             return;
         }
-        let Some(jp) = guard.json_path.clone() else { return };
-        let Some(tp) = guard.txt_path.clone() else { return };
-        (jp, tp, guard.serialize_json(), guard.serialize_txt())
+        let Some(json_path) = guard.json_path.clone() else { return };
+        let Some(txt_path) = guard.txt_path.clone() else { return };
+        SaveSnapshot {
+            generation: guard.generation,
+            json_path,
+            txt_path,
+            json: guard.serialize_json(),
+            txt: guard.serialize_txt(),
+        }
     };
-    let (jp, tp, json, txt) = snapshot;
-    let _ = std::thread::Builder::new().name("ditto-ach-save".into()).spawn(move || {
-        write_atomic(&jp, &json);
-        write_atomic(&tp, &txt);
-    });
+    if let Some(worker) = save_worker() {
+        worker.enqueue(snapshot);
+    }
 }
 
 /// Drains the next pending achievement unlock toast for the in-game overlay panel.
@@ -541,5 +702,168 @@ mod tests {
         assert!(live.apply_updates(&[(1, 100)], Instant::now(), 2000));
         assert_eq!(live.toasts.len(), 1);
         assert_eq!(live.toasts[0].id, 1);
+    }
+
+    struct TempTestDir(PathBuf);
+
+    impl TempTestDir {
+        fn new(label: &str) -> Self {
+            static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!("ditto-ach-test-{label}-{}-{seq}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("create temp test dir");
+            Self(dir)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempTestDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn snapshot_from_store(store: &Store, json_path: &Path, txt_path: &Path) -> SaveSnapshot {
+        SaveSnapshot {
+            generation: store.generation,
+            json_path: json_path.to_path_buf(),
+            txt_path: txt_path.to_path_buf(),
+            json: store.serialize_json(),
+            txt: store.serialize_txt(),
+        }
+    }
+
+    #[test]
+    fn temp_paths_are_distinct_for_json_and_txt() {
+        let tmp_dir = TempTestDir::new("distinct-tmp");
+        let json_path = tmp_dir.path().join("achievements.json");
+        let txt_path = tmp_dir.path().join("achievements.txt");
+
+        let json_tmp = temp_path_for(&json_path);
+        let txt_tmp = temp_path_for(&txt_path);
+        assert_ne!(json_tmp, txt_tmp);
+        assert_eq!(json_tmp.file_name().and_then(|s| s.to_str()), Some("achievements.json.tmp"));
+        assert_eq!(txt_tmp.file_name().and_then(|s| s.to_str()), Some("achievements.txt.tmp"));
+
+        write_atomic(&json_path, "{\"schema\": 1}\n").expect("write json");
+        write_atomic(&txt_path, "1\t100\n").expect("write txt");
+        assert!(!json_tmp.exists());
+        assert!(!txt_tmp.exists());
+        assert_eq!(std::fs::read_to_string(&json_path).unwrap(), "{\"schema\": 1}\n");
+        assert_eq!(std::fs::read_to_string(&txt_path).unwrap(), "1\t100\n");
+
+        // Failed rename cleans up stale temp file.
+        let blocked_target = tmp_dir.path().join("blocked-dir");
+        std::fs::create_dir_all(blocked_target.join("nested")).expect("create blocking dir");
+        assert!(write_atomic(&blocked_target, "data").is_err());
+        assert!(!temp_path_for(&blocked_target).exists());
+    }
+
+    #[test]
+    fn save_worker_coalesces_monotonic_burst() {
+        let tmp_dir = TempTestDir::new("burst");
+        let json_path = tmp_dir.path().join("achievements.json");
+        let txt_path = tmp_dir.path().join("achievements.txt");
+        let worker = SaveWorker::spawn().expect("spawn worker");
+
+        let mut store = Store {
+            title_id: "7952987A".into(),
+            seeded_quiet_import: true,
+            ..Store::default()
+        };
+        let now = Instant::now();
+        for id in 1..=20 {
+            assert!(store.apply_updates(&[(id, 100)], now, 1_700_000_000 + u64::from(id)));
+            assert!(worker.enqueue(snapshot_from_store(&store, &json_path, &txt_path)));
+        }
+        worker.flush();
+
+        let json = std::fs::read_to_string(&json_path).expect("read json");
+        let txt = std::fs::read_to_string(&txt_path).expect("read txt");
+        assert!(!temp_path_for(&json_path).exists());
+        assert!(!temp_path_for(&txt_path).exists());
+
+        let parsed_json: BTreeMap<u32, Entry> = parse_store_entries(&json).into_iter().collect();
+        let parsed_txt = parse_achievements_txt(&txt);
+        assert_eq!(parsed_json.len(), 20);
+        assert_eq!(parsed_txt.len(), 20);
+        for id in 1..=20 {
+            let entry = parsed_json.get(&id).expect("entry present");
+            assert_eq!(entry.percent, 100);
+            assert_eq!(entry.unlocked_at, Some(1_700_000_000 + u64::from(id)));
+            assert!(!entry.imported);
+            assert_eq!(parsed_txt.get(&id), Some(&100));
+        }
+    }
+
+    #[test]
+    fn save_worker_rejects_out_of_order_generations() {
+        let tmp_dir = TempTestDir::new("out-of-order");
+        let json_path = tmp_dir.path().join("achievements.json");
+        let txt_path = tmp_dir.path().join("achievements.txt");
+        let worker = SaveWorker::spawn().expect("spawn worker");
+
+        let mut store = Store {
+            title_id: "7952987A".into(),
+            seeded_quiet_import: true,
+            ..Store::default()
+        };
+        let now = Instant::now();
+        assert!(store.apply_updates(&[(1, 100)], now, 1001));
+        let older = snapshot_from_store(&store, &json_path, &txt_path);
+        assert!(store.apply_updates(&[(2, 100)], now, 1002));
+        let newer = snapshot_from_store(&store, &json_path, &txt_path);
+        let duplicate_newer = snapshot_from_store(&store, &json_path, &txt_path);
+
+        assert!(worker.enqueue(newer));
+        assert!(!worker.enqueue(older), "stale generation must be rejected");
+        assert!(!worker.enqueue(duplicate_newer), "duplicate generation must be rejected");
+        worker.flush();
+
+        let json = std::fs::read_to_string(&json_path).expect("read json");
+        let txt = std::fs::read_to_string(&txt_path).expect("read txt");
+        let parsed_json: BTreeMap<u32, Entry> = parse_store_entries(&json).into_iter().collect();
+        let parsed_txt = parse_achievements_txt(&txt);
+
+        assert_eq!(parsed_json.len(), 2);
+        assert_eq!(parsed_json.get(&1).and_then(|e| e.unlocked_at), Some(1001));
+        assert_eq!(parsed_json.get(&2).and_then(|e| e.unlocked_at), Some(1002));
+        assert_eq!(parsed_txt.get(&1), Some(&100));
+        assert_eq!(parsed_txt.get(&2), Some(&100));
+    }
+
+    #[test]
+    fn init_reloads_persisted_store_with_timestamps() {
+        let tmp_dir = TempTestDir::new("init-reload");
+        let title_id: u32 = 0x7952_987A;
+        let title_dir = tmp_dir.path().join(format!("{title_id:08X}"));
+        let json_path = title_dir.join("achievements.json");
+        let txt_path = title_dir.join("achievements.txt");
+        let worker = SaveWorker::spawn().expect("spawn worker");
+
+        let mut store = Store {
+            title_id: format!("{title_id:08X}"),
+            seeded_quiet_import: true,
+            ..Store::default()
+        };
+        let now = Instant::now();
+        assert!(store.apply_updates(&[(1, 100), (2, 50)], now, 1_710_000_001));
+        assert!(worker.enqueue(snapshot_from_store(&store, &json_path, &txt_path)));
+        assert!(store.apply_updates(&[(2, 100), (3, 100)], now, 1_710_000_042));
+        assert!(worker.enqueue(snapshot_from_store(&store, &json_path, &txt_path)));
+        worker.flush();
+
+        init(tmp_dir.path(), title_id);
+
+        let guard = state().lock().unwrap_or_else(PoisonError::into_inner);
+        assert!(guard.seeded_quiet_import);
+        assert!(guard.quiet_until.is_none());
+        assert_eq!(guard.entries.get(&1), Some(&Entry { percent: 100, unlocked_at: Some(1_710_000_001), imported: false }));
+        assert_eq!(guard.entries.get(&2), Some(&Entry { percent: 100, unlocked_at: Some(1_710_000_042), imported: false }));
+        assert_eq!(guard.entries.get(&3), Some(&Entry { percent: 100, unlocked_at: Some(1_710_000_042), imported: false }));
     }
 }

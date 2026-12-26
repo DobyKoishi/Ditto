@@ -21,7 +21,7 @@
 //! ([`Views::born`]).
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering::AcqRel, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
@@ -74,9 +74,48 @@ pub(crate) const WORDS: u64 = (2 * 4 * TITLE as u64).next_multiple_of(65536);
 pub(crate) const BYTES: u32 = 1 << 31;
 
 /// The word that names constants or raw bytes at a short address.
-#[inline]
+#[inline(always)]
 pub(crate) fn short_word(short: u64) -> u32 {
     BYTES | (short / 16) as u32
+}
+
+/// Packs a slot's plain table word (low 32 bits) and packed table word (high 32 bits) into one `u64`.
+///
+/// When `short != 0` (bit 31 `BYTES` set), both halves hold `short`. Otherwise, the low half holds
+/// `slot` and the high half holds `slot | ((shift / 4) << 28)` (bit 31 clear, since `slot < SLOTS < 2^20`).
+#[inline(always)]
+fn pack_slot_words(slot: u32, short: u32, shift: u32) -> u64 {
+    let (plain, packed) = if short != 0 {
+        (short, short)
+    } else {
+        (slot, slot | (((shift / 4) & 0x3) << 28))
+    };
+    u64::from(plain) | (u64::from(packed) << 32)
+}
+
+#[inline(always)]
+fn unpack_word(words: u64, packed: bool) -> u32 {
+    if packed { (words >> 32) as u32 } else { words as u32 }
+}
+
+#[inline(always)]
+fn unpack_slot_word(words: u64, slot: u32, packed: bool) -> u32 {
+    if !packed {
+        return slot;
+    }
+    let w = (words >> 32) as u32;
+    if w & BYTES != 0 { slot } else { w }
+}
+
+#[inline(always)]
+fn unpack_shift(words: u64) -> u32 {
+    let w = (words >> 32) as u32;
+    if w & BYTES != 0 { 0 } else { (w >> 28) & 0x3 }
+}
+
+#[inline(always)]
+fn unpack_is_short(words: u64) -> bool {
+    (words as u32) & BYTES != 0
 }
 
 /// The unsigned format with the layout of a 16-bit float or signed one.
@@ -293,6 +332,92 @@ const WRITTEN: u8 = 4;
 const CAME: u8 = 8;
 const COUNTED: u8 = u8::MAX / CAME + 1;
 
+/// Lock-free per-slot wait flags paired with an active `WORTH` counter so hot recording paths
+/// skip probing the 606 KiB per-slot wait table when no textures are pending.
+struct ComingSlots {
+    waits: Box<[AtomicU8]>,
+    count: AtomicU32,
+}
+
+impl ComingSlots {
+    fn new(len: u32) -> Self {
+        Self {
+            waits: (0..len).map(|_| AtomicU8::new(0)).collect(),
+            count: AtomicU32::new(0),
+        }
+    }
+
+    #[inline(always)]
+    fn any(&self) -> bool {
+        self.count.load(Acquire) != 0
+    }
+
+    #[inline(always)]
+    fn is_coming(&self, slot: u32) -> bool {
+        self.count.load(Acquire) != 0 && self.waits.get(slot as usize).is_some_and(|w| w.load(Acquire) & WORTH != 0)
+    }
+
+    #[inline(always)]
+    fn load(&self, slot: u32) -> u8 {
+        self.waits[slot as usize].load(Acquire)
+    }
+
+    #[inline]
+    fn clear(&self, slot: u32) {
+        if let Some(w) = self.waits.get(slot as usize) {
+            let old = w.swap(0, Release);
+            if old & WORTH != 0 {
+                self.count.fetch_sub(1, Release);
+            }
+        }
+    }
+
+    #[inline]
+    fn clear_written(&self, slot: u32) {
+        self.waits[slot as usize].fetch_and(!WRITTEN, Release);
+    }
+
+    #[inline]
+    fn clear_worth(&self, slot: u32) -> u8 {
+        let old = self.waits[slot as usize].fetch_and(!WORTH, Release);
+        if old & WORTH != 0 {
+            self.count.fetch_sub(1, Release);
+        }
+        old
+    }
+
+    #[inline]
+    fn mark_awaited(&self, slot: u32) {
+        self.count.fetch_add(1, AcqRel);
+        let old = self.waits[slot as usize].fetch_or(COMING | WORTH | WRITTEN, Release);
+        if old & WORTH != 0 {
+            self.count.fetch_sub(1, Release);
+        }
+    }
+
+    #[inline]
+    fn set_coming(&self, slot: u32, coming: bool) {
+        let waits = &self.waits[slot as usize];
+        if coming {
+            self.count.fetch_add(1, AcqRel);
+        }
+        let old = waits
+            .fetch_update(Release, Relaxed, |w| {
+                let came = (w / CAME + 1) % COUNTED * CAME;
+                Some(came | if coming { COMING | WORTH | (w & WRITTEN) } else { 0 })
+            })
+            .expect("closure always returns Some");
+        let was_worth = old & WORTH != 0;
+        if coming {
+            if was_worth {
+                self.count.fetch_sub(1, Release);
+            }
+        } else if was_worth {
+            self.count.fetch_sub(1, Release);
+        }
+    }
+}
+
 /// A slot that shows a texture of the files' kind.
 /// A view of a texture of ours nothing was done with yet: the slot shows nothing, in its turn `turn`.
 struct Unborn {
@@ -375,10 +500,8 @@ pub(crate) struct Views {
     strides: Mapped,
     /// The draws' tables (t252), the persistent records' words first.
     pub(crate) tables: Arc<Mapped>,
-    /// The shift of each slot in dwords, for the processor.
-    shift_of: Box<[AtomicU8]>,
-    /// The word that stands for the slot's constants by a short address (0: there is none).
-    short_of: Box<[AtomicU32]>,
+    /// Packed table words per slot: plain word in low 32 bits, packed word (with raw shift) in high 32 bits.
+    words_of: Box<[AtomicU64]>,
     /// The card's address of the first byte of a slot's buffer view or constants (0: it shows none).
     va_of: Box<[AtomicU64]>,
     /// The words tables have for a persistent place, as they were written last: plain, and packed above.
@@ -393,7 +516,7 @@ pub(crate) struct Views {
     /// Counts each slot's writes: what a thread brings for an older one is let go.
     turns: Box<[AtomicU32]>,
     /// Which slots wait for a texture of the files ([`COMING`]). Whoever writes one has [`Places::making`] of the slot.
-    waits: Box<[AtomicU8]>,
+    coming: ComingSlots,
     keeps: Box<[Mutex<HashMap<u32, Keep>>]>,
     /// What was written over, until no list reads it.
     old: Mutex<VecDeque<(u64, Keep)>>,
@@ -439,8 +562,7 @@ impl Views {
             shifts: Mapped::new(device, u64::from(LISTED) * 4)?,
             strides: Mapped::new(device, u64::from(LISTED) * 4)?,
             tables,
-            shift_of: (0..SLOTS).map(|_| AtomicU8::new(0)).collect(),
-            short_of: (0..SLOTS).map(|_| AtomicU32::new(0)).collect(),
+            words_of: (0..SLOTS).map(|slot| AtomicU64::new(pack_slot_words(slot, 0, 0))).collect(),
             va_of: (0..SLOTS).map(|_| AtomicU64::new(0)).collect(),
             told: (0..TITLE).map(|_| AtomicU64::new(0)).collect(),
             places: Places::new(TITLE),
@@ -449,7 +571,7 @@ impl Views {
             shows: (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect(),
             unborn: Mutex::default(),
             turns: (0..TITLE).map(|_| AtomicU32::new(0)).collect(),
-            waits: (0..TITLE).map(|_| AtomicU8::new(0)).collect(),
+            coming: ComingSlots::new(TITLE),
             keeps: (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect(),
             old: Mutex::new(VecDeque::new()),
             frame: AtomicU64::new(0),
@@ -564,8 +686,7 @@ impl Views {
         self.strides.put(slot, stride);
         let at = slot as usize;
         self.va_of[at].store(va, Relaxed);
-        self.short_of[at].store(short, Relaxed);
-        self.shift_of[at].store((shift / 4) as u8, Release);
+        self.words_of[at].store(pack_slot_words(slot, short, shift), Release);
         if slot < TITLE {
             self.tell(slot);
         }
@@ -574,18 +695,30 @@ impl Views {
     /// Writes the words with which tables name the view of persistent place `place`. (Whoever does so has [`Places::making`] of it.)
     fn tell(&self, place: u32) {
         let of = self.of(place);
-        let (plain, packed) = (self.word(of, false), self.word(of, true));
-        let both = u64::from(plain) | u64::from(packed) << 32;
+        let both = self.words_of[of as usize].load(Acquire);
         if self.told[place as usize].swap(both, Relaxed) != both {
-            self.tables.put(place, plain);
-            self.tables.put(place + TITLE, packed);
+            self.tables.put(place, both as u32);
+            self.tables.put(place + TITLE, (both >> 32) as u32);
         }
     }
 
     /// The slot with the view of persistent place `place`: its own, or that of the record it holds a copy of.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn of(&self, place: u32) -> u32 {
         self.places.of(place)
+    }
+
+    /// Direct slot-indexed lookup for an entry in a ready table starting at persistent place `run`.
+    #[inline(always)]
+    pub(crate) fn ready_slot(&self, run: u32, entry: u32) -> Option<u32> {
+        let place = run.checked_add(entry)?;
+        (place < TITLE).then(|| self.of(place))
+    }
+
+    /// Direct GPU virtual address lookup for an entry in a ready table starting at persistent place `run`.
+    #[inline(always)]
+    pub(crate) fn ready_va(&self, run: u32, entry: u32) -> u64 {
+        self.ready_slot(run, entry).map_or(0, |slot| self.va(slot))
     }
 
     /// Slot `slot` has been written: whoever borrows it has the same words for it.
@@ -597,36 +730,36 @@ impl Views {
     }
 
     /// How many dwords behind a multiple of 16 bytes the bytes of a slot's raw view begin.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn shift(&self, slot: u32) -> u32 {
-        u32::from(self.shift_of[slot as usize].load(Acquire))
+        unpack_shift(self.words_of[slot as usize].load(Acquire))
     }
 
     /// The word that names the slot itself; `packed`: the program takes a raw view's shift from it.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn slot_word(&self, slot: u32, packed: bool) -> u32 {
-        if packed { slot | u32::from(self.shift_of[slot as usize].load(Acquire)) << 28 } else { slot }
+        if !packed {
+            return slot;
+        }
+        unpack_slot_word(self.words_of[slot as usize].load(Acquire), slot, true)
     }
     /// The word a table has for the slot: a short address where its constants have one.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn word(&self, slot: u32, packed: bool) -> u32 {
-        match self.short_of[slot as usize].load(Relaxed) {
-            0 => self.slot_word(slot, packed),
-            short => short,
-        }
+        unpack_word(self.words_of[slot as usize].load(Acquire), packed)
     }
     /// Whether the slot's constants are named by a short address in tables.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn is_short(&self, slot: u32) -> bool {
-        self.short_of[slot as usize].load(Relaxed) != 0
+        unpack_is_short(self.words_of[slot as usize].load(Relaxed))
     }
     /// The card's address of the first byte the title's view shows (0: it is no view of bytes).
-    #[inline]
+    #[inline(always)]
     pub(crate) fn va(&self, slot: u32) -> u64 {
         self.va_of[slot as usize].load(Relaxed)
     }
     /// Where the words of a ready table of the engine's that begins at a persistent record lie in the tables' buffer, in bytes.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn table(first: u32, packed: bool) -> u64 {
         4 * (u64::from(first) + if packed { u64::from(TITLE) } else { 0 })
     }
@@ -825,9 +958,7 @@ impl Views {
         }
         let mut shard = self.keeps[slot as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner());
         let turn = self.turns.get(slot as usize).map_or(0, |t| t.fetch_add(1, Relaxed) + 1);
-        if let Some(w) = self.waits.get(slot as usize) {
-            w.store(0, Release);
-        }
+        self.coming.clear(slot);
         let before = match keep {
             Some(k) => shard.insert(slot, k),
             None => shard.remove(&slot),
@@ -1391,7 +1522,7 @@ impl Views {
             return;
         }
         let turn = self.turns[slot as usize].fetch_add(1, Relaxed) + 1;
-        self.waits[slot as usize].fetch_and(!WRITTEN, Release);
+        self.coming.clear_written(slot);
         let now = self.files.view(handle, slot, turn, words);
         if matches!(now, Seen::Here { what: None, .. }) {
             no_view();
@@ -1411,10 +1542,7 @@ impl Views {
 
     /// Something came to the slot: whether it waits for more.
     fn waits_for(&self, slot: u32, coming: bool) {
-        let waits = &self.waits[slot as usize];
-        let w = waits.load(Relaxed);
-        let came = (w / CAME + 1) % COUNTED * CAME;
-        waits.store(came | if coming { COMING | WORTH | w & WRITTEN } else { 0 }, Release);
+        self.coming.set_coming(slot, coming);
     }
 
     /// A view of a texture the title fills itself, in memory of its own.
@@ -1448,10 +1576,16 @@ impl Views {
         }
     }
 
+    /// Whether any slot currently waits for a texture of the files that is worth waiting for.
+    #[inline(always)]
+    pub(crate) fn any_coming(&self) -> bool {
+        self.coming.any()
+    }
+
     /// Whether the slot waits for a texture of the files that is worth waiting for ([`Self::bring`]).
-    #[inline]
+    #[inline(always)]
     pub(crate) fn is_coming(&self, slot: u32) -> bool {
-        self.waits.get(slot as usize).is_some_and(|w| w.load(Acquire) & WORTH != 0)
+        self.coming.is_coming(slot)
     }
 
     /// The view in `slot` is about to be read by work the engine may do only once: it copies a tile of a map out of a texture it has just loaded, and
@@ -1459,13 +1593,12 @@ impl Views {
     /// is waited for, up to [`BRING`] and by one alone; one that is not there at all is not.
     pub(crate) fn bring(&self, slot: u32) {
         let began = Instant::now();
-        let waits = &self.waits[slot as usize];
-        let first = waits.load(Acquire) / CAME;
+        let first = self.coming.load(slot) / CAME;
         // (One the title writes itself may be written faster than it is brought. The next to come may have been read before the last write, the one
         // behind it was not: nobody waits for a third.)
         let there = |w: u8| w & COMING == 0 || w & WRITTEN != 0 && (w / CAME + COUNTED - first) % COUNTED >= 2;
         self.files.first(slot);
-        let came = self.files.wait(BRING, || there(waits.load(Acquire)));
+        let came = self.files.wait(BRING, || there(self.coming.load(slot)));
         let took = began.elapsed().as_micros() as u64;
         let c = &self.counts;
         let n = if came { &c.brought } else { &c.without }.fetch_add(1, Relaxed);
@@ -1473,7 +1606,7 @@ impl Views {
         c.bringing_most.fetch_max(took, Relaxed);
         slow::spent(On::Textures, began.elapsed());
         if !came {
-            let w = waits.fetch_and(!WORTH, Release);
+            let w = self.coming.clear_worth(slot);
             if n < 12 {
                 tracing::info!("PC renderer: slot {slot} ({w:#x}) was waited for in vain: {}", self.files.said_of(slot));
             }
@@ -1662,7 +1795,7 @@ impl Shows for Views {
     fn awaited(&self, slot: u32, turn: u32, now: &dyn Fn() -> bool) {
         let _making = self.places.making(slot);
         if self.there(slot, turn) && now() {
-            self.waits[slot as usize].fetch_or(COMING | WORTH | WRITTEN, Release);
+            self.coming.mark_awaited(slot);
         }
     }
 }
@@ -1817,6 +1950,98 @@ mod tests {
         assert_eq!((b.take(), b.over.load(Relaxed), b.most.load(Relaxed)), (1, 2, 5));
         b.frame();
         assert_eq!((b.take(), b.over.load(Relaxed)), (2, 2));
+    }
+
+    #[test]
+    fn packed_slot_words_round_trip_plain_shifted_and_short() {
+        for shift in [0u32, 4, 8, 12] {
+            let slot = 42_123;
+            let packed = pack_slot_words(slot, 0, shift);
+            assert!(!unpack_is_short(packed));
+            assert_eq!(unpack_word(packed, false), slot);
+            assert_eq!(unpack_word(packed, true), slot | ((shift / 4) << 28));
+            assert_eq!(unpack_slot_word(packed, slot, false), slot);
+            assert_eq!(unpack_slot_word(packed, slot, true), slot | ((shift / 4) << 28));
+            assert_eq!(unpack_shift(packed), shift / 4);
+        }
+        let slot = 5_001;
+        let short = short_word(0x12340);
+        let packed = pack_slot_words(slot, short, 0);
+        assert!(unpack_is_short(packed));
+        assert_eq!(unpack_word(packed, false), short);
+        assert_eq!(unpack_word(packed, true), short);
+        assert_eq!(unpack_slot_word(packed, slot, false), slot);
+        assert_eq!(unpack_slot_word(packed, slot, true), slot);
+        assert_eq!(unpack_shift(packed), 0);
+    }
+
+    #[test]
+    fn coming_slots_tracks_pending_count_across_transitions_and_threads() {
+        let c = ComingSlots::new(64);
+        assert!(!c.any());
+        assert!(!c.is_coming(0));
+        assert!(!c.is_coming(100));
+
+        // Setting coming twice on the same slot only increments count once.
+        c.set_coming(5, true);
+        assert!(c.any() && c.is_coming(5) && !c.is_coming(6));
+        assert_eq!(c.count.load(Relaxed), 1);
+        c.set_coming(5, true);
+        assert_eq!(c.count.load(Relaxed), 1);
+
+        // Awaited on a new slot increments; on an already-coming slot keeps count stable.
+        c.mark_awaited(7);
+        assert_eq!(c.count.load(Relaxed), 2);
+        c.mark_awaited(5);
+        assert_eq!(c.count.load(Relaxed), 2);
+        assert_ne!(c.load(5) & WRITTEN, 0);
+
+        // Clearing WRITTEN does not affect WORTH or count.
+        c.clear_written(5);
+        assert_eq!(c.load(5) & WRITTEN, 0);
+        assert!(c.is_coming(5));
+        assert_eq!(c.count.load(Relaxed), 2);
+
+        // Clearing worth on timeout decrements once.
+        c.clear_worth(5);
+        assert!(!c.is_coming(5));
+        assert_eq!(c.count.load(Relaxed), 1);
+        c.clear_worth(5);
+        assert_eq!(c.count.load(Relaxed), 1);
+
+        // Clearing slot on turn decrements remaining slot to 0.
+        c.clear(7);
+        assert!(!c.is_coming(7));
+        assert!(!c.any());
+        assert_eq!(c.count.load(Relaxed), 0);
+
+        // Concurrent set/clear stress test must leave count exact and never underflow.
+        std::thread::scope(|s| {
+            for t in 0..4u32 {
+                let c = &c;
+                s.spawn(move || {
+                    let slot = t * 4;
+                    for i in 0..500u32 {
+                        match i % 4 {
+                            0 => c.set_coming(slot, true),
+                            1 => c.mark_awaited(slot + 1),
+                            2 => {
+                                c.clear_worth(slot);
+                                c.set_coming(slot + 1, false);
+                            }
+                            _ => {
+                                c.clear(slot);
+                                c.clear(slot + 1);
+                            }
+                        }
+                    }
+                    c.clear(slot);
+                    c.clear(slot + 1);
+                });
+            }
+        });
+        assert!(!c.any());
+        assert_eq!(c.count.load(Relaxed), 0);
     }
 
     /// The heaps, the views every signature has, and buffer views of every kind, with the debug layer's agreement.

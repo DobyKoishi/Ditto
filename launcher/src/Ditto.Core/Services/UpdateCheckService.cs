@@ -39,8 +39,10 @@ public sealed record StagedUpdateResult(
 
 public static class UpdateCheckService
 {
-    public const string CurrentVersion = "0.7.3";
+    public const string CurrentVersion = "0.8.0";
     public const string DefaultRepoSlug = "DobyKoishi/Ditto";
+    public const int MaxArchiveEntries = 4096;
+    public const long MaxArchiveUncompressedBytes = 1024L * 1024 * 1024;
 
     private static readonly HttpClient Http = CreateClient();
 
@@ -235,7 +237,7 @@ public static class UpdateCheckService
         }
 
         var target = Path.GetFileName(assetFileName);
-        foreach (var rawLine in sha256SumsContent.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        foreach (var rawLine in sha256SumsContent.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
         {
             var line = rawLine.Trim();
             var match = Regex.Match(line, @"^([0-9a-fA-F]{64})\s+\*?(.+)$");
@@ -251,11 +253,28 @@ public static class UpdateCheckService
         return null;
     }
 
-    public static async Task<StagedUpdateResult> DownloadAndStageUpdateAsync(
+    public static Task<StagedUpdateResult> DownloadAndStageUpdateAsync(
         UpdateCheckResult update,
         string installDir,
         string? externalRuntimeBinDir = null,
         IProgress<UpdateInstallProgress>? progress = null,
+        CancellationToken ct = default)
+        => DownloadAndStageUpdateAsync(
+            update,
+            installDir,
+            externalRuntimeBinDir,
+            progress,
+            Http,
+            tempBaseDir: null,
+            ct);
+
+    internal static async Task<StagedUpdateResult> DownloadAndStageUpdateAsync(
+        UpdateCheckResult update,
+        string installDir,
+        string? externalRuntimeBinDir,
+        IProgress<UpdateInstallProgress>? progress,
+        HttpClient httpClient,
+        string? tempBaseDir = null,
         CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(update.AssetDownloadUrl))
@@ -263,59 +282,78 @@ public static class UpdateCheckService
             throw new InvalidOperationException("No downloadable zip asset found in release.");
         }
 
-        var safeVer = Regex.Replace(update.LatestVersion ?? "latest", @"[^a-zA-Z0-9._-]", "_");
-        var stageDir = Path.Combine(Path.GetTempPath(), "DittoUpdate", safeVer);
-        if (Directory.Exists(stageDir))
+        if (string.IsNullOrWhiteSpace(update.Sha256AssetDownloadUrl))
         {
-            Directory.Delete(stageDir, recursive: true);
+            throw new InvalidDataException("Release is missing SHA256SUMS.txt checksum metadata.");
         }
+
+        var safeVer = Regex.Replace(update.LatestVersion ?? "latest", @"[^a-zA-Z0-9._-]", "_");
+        var tempRoot = string.IsNullOrWhiteSpace(tempBaseDir) ? Path.GetTempPath() : tempBaseDir;
+        var stageDir = Path.Combine(tempRoot, "DittoUpdate", $"{safeVer}-{Guid.NewGuid():N}");
         Directory.CreateDirectory(stageDir);
 
-        var zipName = Path.GetFileName(string.IsNullOrWhiteSpace(update.AssetName) ? $"Ditto-{safeVer}.zip" : update.AssetName);
-        var zipPath = Path.Combine(stageDir, zipName);
-        var tmpPath = zipPath + ".tmp";
-
-        progress?.Report(new UpdateInstallProgress("downloading", 0));
         try
         {
-            using var resp = await Http.GetAsync(update.AssetDownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct);
-            resp.EnsureSuccessStatusCode();
-            var total = resp.Content.Headers.ContentLength;
+            var zipName = Path.GetFileName(string.IsNullOrWhiteSpace(update.AssetName) ? $"Ditto-{safeVer}.zip" : update.AssetName);
+            var zipPath = Path.Combine(stageDir, zipName);
+            var tmpPath = zipPath + ".tmp";
 
-            await using (var src = await resp.Content.ReadAsStreamAsync(ct))
-            await using (var dst = new FileStream(tmpPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+            progress?.Report(new UpdateInstallProgress("downloading", 0));
+            try
             {
-                var buffer = new byte[81920];
-                long received = 0;
-                int read;
-                while ((read = await src.ReadAsync(buffer, ct)) > 0)
+                using var resp = await httpClient.GetAsync(update.AssetDownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct);
+                resp.EnsureSuccessStatusCode();
+                var total = resp.Content.Headers.ContentLength;
+
+                await using (var src = await resp.Content.ReadAsStreamAsync(ct))
+                await using (var dst = new FileStream(tmpPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true))
                 {
-                    await dst.WriteAsync(buffer.AsMemory(0, read), ct);
-                    received += read;
-                    if (total is > 0)
+                    var buffer = new byte[81920];
+                    long received = 0;
+                    int read;
+                    while ((read = await src.ReadAsync(buffer, ct)) > 0)
                     {
-                        progress?.Report(new UpdateInstallProgress("downloading", Math.Clamp((received / (double)total.Value) * 80.0, 0, 80)));
+                        await dst.WriteAsync(buffer.AsMemory(0, read), ct);
+                        received += read;
+                        if (total is > 0)
+                        {
+                            progress?.Report(new UpdateInstallProgress("downloading", Math.Clamp((received / (double)total.Value) * 80.0, 0, 80)));
+                        }
                     }
                 }
+                File.Move(tmpPath, zipPath, overwrite: true);
             }
-            File.Move(tmpPath, zipPath, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(tmpPath))
+            finally
             {
-                try { File.Delete(tmpPath); } catch { }
+                if (File.Exists(tmpPath))
+                {
+                    try { File.Delete(tmpPath); } catch { }
+                }
             }
-        }
 
-        if (!string.IsNullOrWhiteSpace(update.Sha256AssetDownloadUrl))
-        {
             progress?.Report(new UpdateInstallProgress("verifying", 85));
-            var sumsText = await Http.GetStringAsync(update.Sha256AssetDownloadUrl, ct);
-            var expected = ParseExpectedSha256(sumsText, zipName);
-            if (!string.IsNullOrWhiteSpace(expected))
+            string sumsText;
+            try
             {
-                await using var fs = File.OpenRead(zipPath);
+                sumsText = await httpClient.GetStringAsync(update.Sha256AssetDownloadUrl, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidDataException("Failed to download SHA256SUMS.txt checksum file.", ex);
+            }
+
+            var expected = ParseExpectedSha256(sumsText, zipName);
+            if (string.IsNullOrWhiteSpace(expected))
+            {
+                throw new InvalidDataException($"SHA256SUMS.txt does not contain a checksum entry for '{zipName}'.");
+            }
+
+            await using (var fs = File.OpenRead(zipPath))
+            {
                 var actualBytes = await SHA256.HashDataAsync(fs, ct);
                 var actual = Convert.ToHexString(actualBytes).ToLowerInvariant();
                 if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
@@ -323,47 +361,186 @@ public static class UpdateCheckService
                     throw new InvalidDataException($"SHA-256 mismatch (expected {expected[..12]}..., got {actual[..12]}...).");
                 }
             }
+
+            progress?.Report(new UpdateInstallProgress("extracting", 92));
+            var extractedDir = Path.Combine(stageDir, "extracted");
+            Directory.CreateDirectory(extractedDir);
+            ExtractZipSafely(zipPath, extractedDir);
+
+            if (!File.Exists(Path.Combine(extractedDir, "Ditto.exe")))
+            {
+                var nestedExe = Directory.EnumerateFiles(extractedDir, "Ditto.exe", SearchOption.AllDirectories).FirstOrDefault();
+                if (nestedExe is not null)
+                {
+                    extractedDir = Path.GetDirectoryName(nestedExe) ?? extractedDir;
+                }
+                else
+                {
+                    throw new InvalidDataException("Update archive does not contain Ditto.exe.");
+                }
+            }
+
+            if (!IsDirectoryWritable(installDir))
+            {
+                var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                var downloadsDir = Path.Combine(userProfile, "Downloads");
+                if (!Directory.Exists(downloadsDir)) downloadsDir = Path.GetTempPath();
+                var fallbackZip = Path.Combine(downloadsDir, zipName);
+                File.Copy(zipPath, fallbackZip, overwrite: true);
+                TryDeleteDirectory(stageDir);
+                progress?.Report(new UpdateInstallProgress("done", 100));
+                return new StagedUpdateResult(false, null, null, fallbackZip);
+            }
+
+            var scriptPath = Path.Combine(stageDir, "apply-update.ps1");
+            var scriptContent = BuildApplyUpdateScript(
+                Environment.ProcessId,
+                extractedDir,
+                installDir,
+                externalRuntimeBinDir,
+                stageDir);
+            await File.WriteAllTextAsync(scriptPath, scriptContent, new UTF8Encoding(false), ct);
+            progress?.Report(new UpdateInstallProgress("applying", 100));
+            return new StagedUpdateResult(true, scriptPath, extractedDir, zipPath);
+        }
+        catch
+        {
+            TryDeleteDirectory(stageDir);
+            throw;
+        }
+    }
+
+    public static void ExtractZipSafely(
+        string zipPath,
+        string destinationDir,
+        int maxEntries = MaxArchiveEntries,
+        long maxTotalUncompressedBytes = MaxArchiveUncompressedBytes)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxEntries);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxTotalUncompressedBytes);
+
+        using var archive = ZipFile.OpenRead(zipPath);
+        if (archive.Entries.Count > maxEntries)
+        {
+            throw new InvalidDataException($"Update archive exceeds maximum entry count ({archive.Entries.Count} > {maxEntries}).");
         }
 
-        progress?.Report(new UpdateInstallProgress("extracting", 92));
-        var extractedDir = Path.Combine(stageDir, "extracted");
-        Directory.CreateDirectory(extractedDir);
-        ZipFile.ExtractToDirectory(zipPath, extractedDir, overwriteFiles: true);
-
-        if (!File.Exists(Path.Combine(extractedDir, "Ditto.exe")))
+        var fullRoot = Path.GetFullPath(destinationDir);
+        if (!fullRoot.EndsWith(Path.DirectorySeparatorChar))
         {
-            var nestedExe = Directory.EnumerateFiles(extractedDir, "Ditto.exe", SearchOption.AllDirectories).FirstOrDefault();
-            if (nestedExe is not null)
+            fullRoot += Path.DirectorySeparatorChar;
+        }
+
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var validated = new List<(ZipArchiveEntry Entry, string FullDestination, bool IsDirectory)>(archive.Entries.Count);
+        long declaredTotalBytes = 0;
+
+        // Pass 1: Validate every entry before creating or writing any file on disk.
+        foreach (var entry in archive.Entries)
+        {
+            var rawName = entry.FullName;
+            if (string.IsNullOrWhiteSpace(rawName) || rawName.Contains('\0'))
             {
-                extractedDir = Path.GetDirectoryName(nestedExe) ?? extractedDir;
+                throw new InvalidDataException("Update archive contains an empty or invalid entry path.");
+            }
+
+            if (rawName.StartsWith('/') || rawName.StartsWith('\\') || rawName.Contains(':') || Path.IsPathRooted(rawName))
+            {
+                throw new InvalidDataException($"Update archive entry '{rawName}' uses a rooted or drive-qualified path.");
+            }
+
+            var unixFileType = ((uint)entry.ExternalAttributes >> 16) & 0xF000u;
+            if (unixFileType == 0xA000u)
+            {
+                throw new InvalidDataException($"Update archive entry '{rawName}' is a symbolic link, which is not allowed.");
+            }
+            if (unixFileType != 0u && unixFileType != 0x8000u && unixFileType != 0x4000u)
+            {
+                throw new InvalidDataException($"Update archive entry '{rawName}' has an unsupported special file type.");
+            }
+
+            var dosAttributes = (FileAttributes)(entry.ExternalAttributes & 0xFFFF);
+            if (dosAttributes.HasFlag(FileAttributes.ReparsePoint))
+            {
+                throw new InvalidDataException($"Update archive entry '{rawName}' is a reparse point, which is not allowed.");
+            }
+
+            var isDirectory = rawName.EndsWith('/') || rawName.EndsWith('\\');
+            var normalized = rawName.Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar);
+            var fullDest = Path.GetFullPath(Path.Combine(fullRoot, normalized));
+
+            if (isDirectory)
+            {
+                var fullDestDir = fullDest.EndsWith(Path.DirectorySeparatorChar)
+                    ? fullDest
+                    : fullDest + Path.DirectorySeparatorChar;
+                if (!fullDestDir.StartsWith(fullRoot, comparison))
+                {
+                    throw new InvalidDataException($"Update archive directory entry '{rawName}' escapes extraction root.");
+                }
             }
             else
             {
-                throw new InvalidDataException("Update archive does not contain Ditto.exe.");
+                if (fullDest.Length <= fullRoot.Length || !fullDest.StartsWith(fullRoot, comparison))
+                {
+                    throw new InvalidDataException($"Update archive entry '{rawName}' escapes extraction root.");
+                }
+
+                if (entry.Length < 0 || entry.Length > maxTotalUncompressedBytes - declaredTotalBytes)
+                {
+                    throw new InvalidDataException($"Update archive uncompressed size exceeds limit of {maxTotalUncompressedBytes} bytes.");
+                }
+                declaredTotalBytes += entry.Length;
+            }
+
+            validated.Add((entry, fullDest, isDirectory));
+        }
+
+        // Pass 2: Extract validated entries while enforcing actual decompressed byte budget.
+        Directory.CreateDirectory(destinationDir);
+        long actualTotalBytes = 0;
+        var buffer = new byte[81920];
+        foreach (var (entry, fullDest, isDirectory) in validated)
+        {
+            if (isDirectory)
+            {
+                Directory.CreateDirectory(fullDest);
+                continue;
+            }
+
+            var parentDir = Path.GetDirectoryName(fullDest);
+            if (!string.IsNullOrEmpty(parentDir))
+            {
+                Directory.CreateDirectory(parentDir);
+            }
+
+            using var src = entry.Open();
+            using var dst = new FileStream(fullDest, FileMode.Create, FileAccess.Write, FileShare.None);
+            int read;
+            while ((read = src.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                actualTotalBytes += read;
+                if (actualTotalBytes > maxTotalUncompressedBytes)
+                {
+                    throw new InvalidDataException($"Update archive decompressed payload exceeds limit of {maxTotalUncompressedBytes} bytes.");
+                }
+                dst.Write(buffer, 0, read);
             }
         }
+    }
 
-        if (!IsDirectoryWritable(installDir))
+    private static void TryDeleteDirectory(string path)
+    {
+        try
         {
-            var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            var downloadsDir = Path.Combine(userProfile, "Downloads");
-            if (!Directory.Exists(downloadsDir)) downloadsDir = Path.GetTempPath();
-            var fallbackZip = Path.Combine(downloadsDir, zipName);
-            File.Copy(zipPath, fallbackZip, overwrite: true);
-            progress?.Report(new UpdateInstallProgress("done", 100));
-            return new StagedUpdateResult(false, null, null, fallbackZip);
+            if (Directory.Exists(path))
+            {
+                Directory.Delete(path, recursive: true);
+            }
         }
-
-        var scriptPath = Path.Combine(stageDir, "apply-update.ps1");
-        var scriptContent = BuildApplyUpdateScript(
-            Environment.ProcessId,
-            extractedDir,
-            installDir,
-            externalRuntimeBinDir,
-            stageDir);
-        await File.WriteAllTextAsync(scriptPath, scriptContent, new UTF8Encoding(false), ct);
-        progress?.Report(new UpdateInstallProgress("applying", 100));
-        return new StagedUpdateResult(true, scriptPath, extractedDir, zipPath);
+        catch
+        {
+        }
     }
 
     public static string BuildApplyUpdateScript(
@@ -388,6 +565,10 @@ while ((Get-Date) -lt $deadline) {{
     if (-not $p) {{ break }}
     Start-Sleep -Milliseconds 250
 }}
+if (Get-Process -Id $parentPid -ErrorAction SilentlyContinue) {{
+    [Console]::Error.WriteLine(""Parent process $parentPid did not exit within 30 seconds. Aborting update."")
+    exit 1
+}}
 Start-Sleep -Milliseconds 400
 
 $preserveExact = @(
@@ -396,6 +577,10 @@ $preserveExact = @(
     'ditto-window.json',
     'playtime.json',
     'mod-profiles.json',
+    'settings.ini',
+    'bindings.ini',
+    'core\settings.ini',
+    'core\bindings.ini',
     'core\render.pack',
     'core\render.pack.vendor',
     'core\render.pipelines',
@@ -403,6 +588,8 @@ $preserveExact = @(
     'core\game-dir.txt'
 )
 $preservePrefixes = @(
+    'saves\',
+    'core\saves\',
     'core\dlss\',
     'core\dlssnr\',
     'core\streamline\',
@@ -463,16 +650,32 @@ try {{ Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyCont
 ";
     }
 
-    public static void LaunchApplyScript(string scriptPath)
+    public static ProcessStartInfo BuildApplyScriptStartInfo(string scriptPath)
     {
+        if (string.IsNullOrWhiteSpace(scriptPath))
+        {
+            throw new ArgumentException("Script path must not be empty.", nameof(scriptPath));
+        }
+
         var psi = new ProcessStartInfo
         {
             FileName = "powershell.exe",
-            Arguments = $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{scriptPath}\"",
             UseShellExecute = false,
             CreateNoWindow = true
         };
-        Process.Start(psi);
+        psi.ArgumentList.Add("-NoProfile");
+        psi.ArgumentList.Add("-ExecutionPolicy");
+        psi.ArgumentList.Add("Bypass");
+        psi.ArgumentList.Add("-WindowStyle");
+        psi.ArgumentList.Add("Hidden");
+        psi.ArgumentList.Add("-File");
+        psi.ArgumentList.Add(scriptPath);
+        return psi;
+    }
+
+    public static void LaunchApplyScript(string scriptPath)
+    {
+        Process.Start(BuildApplyScriptStartInfo(scriptPath));
     }
 
     private static bool IsDirectoryWritable(string dir)
@@ -490,7 +693,7 @@ try {{ Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyCont
         }
     }
 
-    public static async Task<string> DownloadAssetAsync(
+    public static Task<string> DownloadAssetAsync(
         string downloadUrl,
         string fileName,
         IProgress<double>? progress = null,
@@ -503,28 +706,42 @@ try {{ Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyCont
             downloadsDir = Path.GetTempPath();
         }
 
+        return DownloadAssetAsync(downloadUrl, fileName, downloadsDir, Http, progress, ct);
+    }
+
+    internal static async Task<string> DownloadAssetAsync(
+        string downloadUrl,
+        string fileName,
+        string destinationDir,
+        HttpClient httpClient,
+        IProgress<double>? progress = null,
+        CancellationToken ct = default)
+    {
+        Directory.CreateDirectory(destinationDir);
         var safeName = Path.GetFileName(string.IsNullOrWhiteSpace(fileName) ? "ditto-update.zip" : fileName);
-        var destPath = Path.Combine(downloadsDir, safeName);
+        var destPath = Path.Combine(destinationDir, safeName);
         var tmpPath = destPath + ".tmp";
 
         try
         {
-            using var resp = await Http.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead, ct);
+            using var resp = await httpClient.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead, ct);
             resp.EnsureSuccessStatusCode();
             var total = resp.Content.Headers.ContentLength;
 
-            await using var src = await resp.Content.ReadAsStreamAsync(ct);
-            await using var dst = new FileStream(tmpPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
-            var buffer = new byte[81920];
-            long received = 0;
-            int read;
-            while ((read = await src.ReadAsync(buffer, ct)) > 0)
+            await using (var src = await resp.Content.ReadAsStreamAsync(ct))
+            await using (var dst = new FileStream(tmpPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true))
             {
-                await dst.WriteAsync(buffer.AsMemory(0, read), ct);
-                received += read;
-                if (total is > 0)
+                var buffer = new byte[81920];
+                long received = 0;
+                int read;
+                while ((read = await src.ReadAsync(buffer, ct)) > 0)
                 {
-                    progress?.Report(Math.Clamp((received / (double)total.Value) * 100.0, 0, 100));
+                    await dst.WriteAsync(buffer.AsMemory(0, read), ct);
+                    received += read;
+                    if (total is > 0)
+                    {
+                        progress?.Report(Math.Clamp((received / (double)total.Value) * 100.0, 0, 100));
+                    }
                 }
             }
 

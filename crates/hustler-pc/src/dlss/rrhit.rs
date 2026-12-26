@@ -18,6 +18,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 
 use super::compile::{self, STATE_COMMON, STATE_COPY_DEST};
+use super::retire;
 
 /// `CS_TemporalResolve2_Opaque_FrameStatistics`.
 pub(crate) const RESOLVE_HASH: u64 = 0x7188_3e40_620a_567a;
@@ -44,6 +45,18 @@ pub(crate) const TRACE_CAMERA_HASHES: [u64; 5] = [
 #[inline]
 pub(crate) fn is_hit_pass_hash(hash: u64) -> bool {
     HIT_PASS_HASHES.contains(&hash)
+}
+
+/// Returns whether a reflection compute dispatch may bind paired `R16G16_FLOAT` hit distance + `R32_UINT` owner mask.
+#[inline]
+pub(crate) fn accepts_r16g16_raw_hit(hash: u64) -> bool {
+    matches!(hash, RESOLVE_HASH | RESOLVE_ALT_HASH) || is_hit_pass_hash(hash)
+}
+
+/// Returns whether `format` is the 2-channel `R16G16_FLOAT` (or typeless) hit-distance format (`DXGI_FORMAT(34)`).
+#[inline]
+pub(crate) fn is_r16g16_format(format: DXGI_FORMAT) -> bool {
+    matches!(format, DXGI_FORMAT_R16G16_FLOAT | DXGI_FORMAT_R16G16_TYPELESS)
 }
 
 #[inline]
@@ -112,6 +125,34 @@ pub(crate) fn full_res_reflections() -> bool {
     FULL_RES_REFL.load(Relaxed)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum HitPriority {
+    Fallback = 0,
+    Primary = 1,
+}
+
+#[inline]
+pub(crate) fn hit_priority_for_hash(hash: u64) -> HitPriority {
+    match hash {
+        RESOLVE_HASH | SPATIAL_HASH => HitPriority::Primary,
+        _ => HitPriority::Fallback,
+    }
+}
+
+#[inline]
+pub(crate) fn should_replace_snapshot(
+    prev: Option<(u64, HitPriority)>,
+    frame: u64,
+    priority: HitPriority,
+) -> bool {
+    match prev {
+        None => true,
+        Some((prev_frame, prev_priority)) => {
+            frame > prev_frame || (frame == prev_frame && priority >= prev_priority)
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Snapshot {
     pub(crate) texture: ID3D12Resource,
@@ -125,11 +166,81 @@ pub(crate) struct Snapshot {
 // SAFETY: D3D12 resources are free-threaded.
 unsafe impl Send for Snapshot {}
 
-static SNAPSHOT: Mutex<Option<Snapshot>> = Mutex::new(None);
+struct SnapshotSlot {
+    texture: ID3D12Resource,
+    owners: Option<ID3D12Resource>,
+    size: [u32; 2],
+    format: DXGI_FORMAT,
+}
+
+// SAFETY: D3D12 resources are free-threaded.
+unsafe impl Send for SnapshotSlot {}
+
+struct SnapshotState {
+    active: Option<Snapshot>,
+    active_priority: HitPriority,
+    /// Separate reusable backing buffers per `(format, is_raw)` to avoid per-frame texture churn.
+    backing: Vec<SnapshotSlot>,
+}
+
+impl SnapshotState {
+    const fn new() -> Self {
+        Self { active: None, active_priority: HitPriority::Fallback, backing: Vec::new() }
+    }
+
+    fn active_meta(&self) -> Option<(u64, HitPriority)> {
+        self.active.as_ref().map(|s| (s.frame, self.active_priority))
+    }
+
+    fn reuse_standard(&self, size: [u32; 2], format: DXGI_FORMAT) -> Option<ID3D12Resource> {
+        self.backing
+            .iter()
+            .find(|s| s.owners.is_none() && s.format == format && s.size == size)
+            .map(|s| s.texture.clone())
+    }
+
+    fn reuse_raw(&self, size: [u32; 2], format: DXGI_FORMAT) -> Option<(ID3D12Resource, ID3D12Resource)> {
+        self.backing.iter().find_map(|s| {
+            let owners = s.owners.as_ref()?;
+            (s.format == format && s.size == size).then(|| (s.texture.clone(), owners.clone()))
+        })
+    }
+
+    fn store_backing(&mut self, slot: SnapshotSlot) -> Option<SnapshotSlot> {
+        let is_raw = slot.owners.is_some();
+        if let Some(existing) = self.backing.iter_mut().find(|s| s.owners.is_some() == is_raw && s.format == slot.format) {
+            Some(std::mem::replace(existing, slot))
+        } else {
+            self.backing.push(slot);
+            None
+        }
+    }
+}
+
+static SNAPSHOT: Mutex<SnapshotState> = Mutex::new(SnapshotState::new());
 static CAMERA_RING_STATE: Mutex<CameraRing> = Mutex::new(CameraRing::new());
 
+/// Returns whether a hit-distance capture for `(frame, priority)` should proceed.
+/// Skips lower-priority water/alpha passes when a higher-priority opaque pass already captured this frame.
+pub(crate) fn wants_capture(frame: u64, priority: HitPriority) -> bool {
+    if !watching() {
+        return false;
+    }
+    let guard = SNAPSHOT.lock().unwrap_or_else(PoisonError::into_inner);
+    should_replace_snapshot(guard.active_meta(), frame, priority)
+}
+
 pub(crate) fn clear() {
-    *SNAPSHOT.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    let retired = {
+        let mut guard = SNAPSHOT.lock().unwrap_or_else(PoisonError::into_inner);
+        let old_active = guard.active.take();
+        guard.active_priority = HitPriority::Fallback;
+        let old_backing = std::mem::take(&mut guard.backing);
+        (old_active, old_backing)
+    };
+    if retired.0.is_some() || !retired.1.is_empty() {
+        retire::defer(Some(retired));
+    }
     *CAMERA_RING_STATE.lock().unwrap_or_else(PoisonError::into_inner) = CameraRing::new();
 }
 
@@ -331,7 +442,7 @@ pub(crate) fn take_camera(current_frame: u64) -> Option<GpuCamera> {
 /// Returns the active snapshot texture if fresh within [`FRESH_FRAMES`] of `current_frame`.
 pub(crate) fn take_snapshot(current_frame: u64) -> Option<Snapshot> {
     let guard = SNAPSHOT.lock().unwrap_or_else(PoisonError::into_inner);
-    let snap = guard.as_ref()?;
+    let snap = guard.active.as_ref()?;
     if current_frame.abs_diff(snap.frame) > FRESH_FRAMES {
         return None;
     }
@@ -411,8 +522,9 @@ pub(crate) fn record_raw_trace_snapshot(
     owner_format: DXGI_FORMAT,
     cbv_dims: Option<[f32; 2]>,
     frame: u64,
+    priority: HitPriority,
 ) {
-    if !watching() {
+    if !wants_capture(frame, priority) {
         return;
     }
     let Some((dst_hit_fmt, dst_owner_fmt)) = raw_trace_formats(hit_format, owner_format) else {
@@ -421,13 +533,10 @@ pub(crate) fn record_raw_trace_snapshot(
     let Some(active) = resolve_active_dims(src_size, cbv_dims, full_res_reflections()) else { return };
     let existing = {
         let guard = SNAPSHOT.lock().unwrap_or_else(PoisonError::into_inner);
-        guard.as_ref().and_then(|s| {
-            let owners = s.owners.as_ref()?;
-            (s.size == active && s.format == dst_hit_fmt).then(|| (s.texture.clone(), owners.clone()))
-        })
+        guard.reuse_raw(active, dst_hit_fmt)
     };
-    let (dst_hit, dst_owner) = match existing {
-        Some(pair) => pair,
+    let (dst_hit, dst_owner, allocated) = match existing {
+        Some((h, o)) => (h, o, false),
         None => {
             let h = match compile::create_committed_2d(device, active, dst_hit_fmt, D3D12_RESOURCE_FLAG_NONE) {
                 Ok(tex) => tex,
@@ -443,7 +552,7 @@ pub(crate) fn record_raw_trace_snapshot(
                     return;
                 }
             };
-            (h, o)
+            (h, o, true)
         }
     };
     // SAFETY: valid D3D12 resources in `COMMON` layout; `list` is open on the Direct queue.
@@ -475,12 +584,37 @@ pub(crate) fn record_raw_trace_snapshot(
         ];
         compile::emit_texture_barriers(list, &to_common);
     }
-    {
+    let (old_slot, old_active) = {
         let mut guard = SNAPSHOT.lock().unwrap_or_else(PoisonError::into_inner);
-        let should_update = guard.as_ref().is_none_or(|prev| frame >= prev.frame);
-        if should_update {
-            *guard = Some(Snapshot { texture: dst_hit, owners: Some(dst_owner), size: active, format: dst_hit_fmt, frame });
-        }
+        let old_slot = if allocated {
+            guard.store_backing(SnapshotSlot {
+                texture: dst_hit.clone(),
+                owners: Some(dst_owner.clone()),
+                size: active,
+                format: dst_hit_fmt,
+            })
+        } else {
+            None
+        };
+        let old_active = if should_replace_snapshot(guard.active_meta(), frame, priority) {
+            guard.active_priority = priority;
+            guard.active.replace(Snapshot {
+                texture: dst_hit,
+                owners: Some(dst_owner),
+                size: active,
+                format: dst_hit_fmt,
+                frame,
+            })
+        } else {
+            None
+        };
+        (old_slot, old_active)
+    };
+    if old_slot.is_some() {
+        retire::defer(old_slot);
+    }
+    if old_active.is_some() {
+        retire::defer(old_active);
     }
     static RAW_HIT_SEEN: AtomicBool = AtomicBool::new(false);
     if !RAW_HIT_SEEN.swap(true, Relaxed) {
@@ -503,8 +637,9 @@ pub(crate) fn record_snapshot(
     src_format: DXGI_FORMAT,
     cbv_dims: Option<[f32; 2]>,
     frame: u64,
+    priority: HitPriority,
 ) {
-    if !watching() {
+    if !wants_capture(frame, priority) {
         return;
     }
     let source = hit_source();
@@ -523,10 +658,10 @@ pub(crate) fn record_snapshot(
     let Some(active) = resolve_active_dims(src_size, cbv_dims, full_res_reflections()) else { return };
     let existing = {
         let guard = SNAPSHOT.lock().unwrap_or_else(PoisonError::into_inner);
-        guard.as_ref().filter(|s| s.size == active && s.format == dst_format).map(|s| s.texture.clone())
+        guard.reuse_standard(active, dst_format)
     };
-    let dst = match existing {
-        Some(tex) => tex,
+    let (dst, allocated) = match existing {
+        Some(tex) => (tex, false),
         None => {
             let created = match compile::create_committed_2d(device, active, dst_format, D3D12_RESOURCE_FLAG_NONE) {
                 Ok(tex) => tex,
@@ -535,7 +670,7 @@ pub(crate) fn record_snapshot(
                     return;
                 }
             };
-            created
+            (created, true)
         }
     };
     // SAFETY: valid D3D12 resources in `COMMON` layout; `list` is open on the Direct queue.
@@ -559,12 +694,31 @@ pub(crate) fn record_snapshot(
         let to_common = [compile::texture_barrier(&dst, STATE_COPY_DEST, STATE_COMMON)];
         compile::emit_texture_barriers(list, &to_common);
     }
-    {
+    let (old_slot, old_active) = {
         let mut guard = SNAPSHOT.lock().unwrap_or_else(PoisonError::into_inner);
-        let should_update = guard.as_ref().is_none_or(|prev| frame >= prev.frame);
-        if should_update {
-            *guard = Some(Snapshot { texture: dst, owners: None, size: active, format: dst_format, frame });
-        }
+        let old_slot = if allocated {
+            guard.store_backing(SnapshotSlot {
+                texture: dst.clone(),
+                owners: None,
+                size: active,
+                format: dst_format,
+            })
+        } else {
+            None
+        };
+        let old_active = if should_replace_snapshot(guard.active_meta(), frame, priority) {
+            guard.active_priority = priority;
+            guard.active.replace(Snapshot { texture: dst, owners: None, size: active, format: dst_format, frame })
+        } else {
+            None
+        };
+        (old_slot, old_active)
+    };
+    if old_slot.is_some() {
+        retire::defer(old_slot);
+    }
+    if old_active.is_some() {
+        retire::defer(old_active);
     }
     if !HIT_SEEN.swap(true, Relaxed) {
         tracing::info!(
@@ -695,5 +849,56 @@ mod tests {
         );
         assert_eq!(raw_trace_formats(DXGI_FORMAT_R16G16_FLOAT, DXGI_FORMAT_R16_FLOAT), None);
         assert_eq!(raw_trace_formats(DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R32_UINT), None);
+    }
+
+    #[test]
+    fn unified_r16g16_raw_hit_accepts_resolve_and_hit_pass_hashes() {
+        assert!(accepts_r16g16_raw_hit(RESOLVE_HASH));
+        assert!(accepts_r16g16_raw_hit(RESOLVE_ALT_HASH));
+        for hash in HIT_PASS_HASHES {
+            assert!(accepts_r16g16_raw_hit(hash));
+        }
+        assert!(!accepts_r16g16_raw_hit(SPATIAL_HASH));
+        assert!(is_r16g16_format(DXGI_FORMAT_R16G16_FLOAT));
+        assert!(is_r16g16_format(DXGI_FORMAT_R16G16_TYPELESS));
+        assert!(!is_r16g16_format(DXGI_FORMAT_R16G16B16A16_FLOAT));
+    }
+
+    #[test]
+    fn hit_priority_classifies_opaque_vs_fallback_hashes() {
+        assert_eq!(hit_priority_for_hash(RESOLVE_HASH), HitPriority::Primary);
+        assert_eq!(hit_priority_for_hash(SPATIAL_HASH), HitPriority::Primary);
+        assert_eq!(hit_priority_for_hash(RESOLVE_ALT_HASH), HitPriority::Fallback);
+        for hash in HIT_PASS_HASHES {
+            assert_eq!(hit_priority_for_hash(hash), HitPriority::Fallback);
+        }
+        assert!(HitPriority::Primary > HitPriority::Fallback);
+    }
+
+    #[test]
+    fn priority_blocks_same_frame_fallback_overwrite_and_allows_upgrade() {
+        // Empty state accepts any priority.
+        assert!(should_replace_snapshot(None, 10, HitPriority::Fallback));
+        assert!(should_replace_snapshot(None, 10, HitPriority::Primary));
+        // Primary opaque capture on frame 10 blocks same-frame Fallback (water/alpha).
+        assert!(!should_replace_snapshot(Some((10, HitPriority::Primary)), 10, HitPriority::Fallback));
+        // Same-frame Primary may refresh Primary, and Fallback upgrades to Primary.
+        assert!(should_replace_snapshot(Some((10, HitPriority::Primary)), 10, HitPriority::Primary));
+        assert!(should_replace_snapshot(Some((10, HitPriority::Fallback)), 10, HitPriority::Primary));
+        assert!(should_replace_snapshot(Some((10, HitPriority::Fallback)), 10, HitPriority::Fallback));
+        // Newer frame always replaces older frame; stale frame never overwrites newer frame.
+        assert!(should_replace_snapshot(Some((10, HitPriority::Primary)), 11, HitPriority::Fallback));
+        assert!(!should_replace_snapshot(Some((10, HitPriority::Fallback)), 9, HitPriority::Primary));
+    }
+
+    #[test]
+    fn wants_capture_respects_watch_state() {
+        watch(false);
+        assert!(!wants_capture(10, HitPriority::Primary));
+        assert!(!wants_capture(10, HitPriority::Fallback));
+        watch(true);
+        assert!(wants_capture(10, HitPriority::Primary));
+        assert!(wants_capture(10, HitPriority::Fallback));
+        watch(false);
     }
 }

@@ -12,15 +12,13 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 
-use super::compile::{self, STATE_COMMON, STATE_COPY_DEST, STATE_CS_SRV, STATE_CS_UAV};
+use super::compile::{self, STATE_COMMON, STATE_COPY_DEST, STATE_COPY_SRC, STATE_CS_SRV, STATE_CS_UAV};
+use super::retire;
 use crate::d3d::err;
 
 const GROUP: u32 = 8;
 const HEAPS: usize = 16;
 const VIEWS: u32 = 2;
-
-const STATE_COPY_SRC: (D3D12_BARRIER_SYNC, D3D12_BARRIER_ACCESS, D3D12_BARRIER_LAYOUT) =
-    (D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_COPY_SOURCE, D3D12_BARRIER_LAYOUT_COPY_SOURCE);
 
 const ROOT: &str = "RootConstants(num32BitConstants=4, b0), DescriptorTable(SRV(t0, numDescriptors=1), UAV(u0, numDescriptors=1))";
 
@@ -284,7 +282,8 @@ pub(crate) fn prepare() {
 }
 
 pub(crate) fn clear() {
-    *SCRATCH.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    let old = SCRATCH.lock().unwrap_or_else(PoisonError::into_inner).take();
+    retire::defer(old);
 }
 
 fn ensure_scratch(device: &ID3D12Device, size: [u32; 2], format: DXGI_FORMAT) -> Result<ID3D12Resource, String> {
@@ -299,7 +298,8 @@ fn ensure_scratch(device: &ID3D12Device, size: [u32; 2], format: DXGI_FORMAT) ->
     }
     let texture = compile::create_committed_2d(device, size, format, D3D12_RESOURCE_FLAG_NONE)?;
     let out = texture.clone();
-    *SCRATCH.lock().unwrap_or_else(PoisonError::into_inner) = Some(Scratch { size, format, texture });
+    let old = SCRATCH.lock().unwrap_or_else(PoisonError::into_inner).replace(Scratch { size, format, texture });
+    retire::defer(old);
     Ok(out)
 }
 

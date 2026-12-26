@@ -6,10 +6,10 @@
 //! others. A stretch is looked for from the first heap on, so that the last ones run empty and can go. When much of the heaps is free and none is
 //! empty, the textures of the emptiest move into the others ([`Card::choose`]): a texture is the same one wherever it lies ([`Tex`], [`Made`]).
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::mem::ManuallyDrop;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 use larp_formats::texture::Layout;
@@ -55,52 +55,403 @@ const PITCH: u32 = D3D12_TEXTURE_DATA_PITCH_ALIGNMENT;
 const NAP: Duration = Duration::from_millis(100);
 const TIDY: Duration = Duration::from_millis(250);
 
+/// Target number of pre-allocated spare heaps kept ready per heap kind.
+const SPARE_TARGET: usize = 1;
+/// Two-level segregated fit (TLSF) bin geometry for `Stretches`: 64 power-of-two first-level classes x 4 linear second-level bins.
+const FL_COUNT: usize = 64;
+const SL_BITS: u32 = 2;
+const SL_COUNT: usize = 1 << SL_BITS;
+const TOTAL_BINS: usize = FL_COUNT * SL_COUNT;
+const NO_NODE: u32 = u32::MAX;
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+#[derive(Clone, Copy)]
+struct FreeNode {
+    at: u64,
+    len: u64,
+    bin: u16,
+    prev: u32,
+    next: u32,
+}
+
 /// What nobody has of a heap, in stretches that do not touch.
-#[derive(Default)]
+///
+/// Uses a two-level segregated fit (TLSF) binned free-list with bitmask lookup for O(1) allocation, splitting, and coalescing, while keeping
+/// `free` (address-ordered map) for neighbor lookup and inspection.
 struct Stretches {
     free: BTreeMap<u64, u64>,
     longest: u64,
+    fl_bitmap: u64,
+    sl_bitmap: [u8; FL_COUNT],
+    heads: [u32; TOTAL_BINS],
+    nodes: Vec<FreeNode>,
+    free_slots: Vec<u32>,
+    by_at: HashMap<u64, u32>,
+}
+
+impl Default for Stretches {
+    fn default() -> Self {
+        Self {
+            free: BTreeMap::new(),
+            longest: 0,
+            fl_bitmap: 0,
+            sl_bitmap: [0; FL_COUNT],
+            heads: [NO_NODE; TOTAL_BINS],
+            nodes: Vec::new(),
+            free_slots: Vec::new(),
+            by_at: HashMap::new(),
+        }
+    }
 }
 
 impl Stretches {
     fn of(bytes: u64) -> Stretches {
-        Stretches { free: BTreeMap::from([(0, bytes)]), longest: bytes }
+        let mut s = Stretches::default();
+        if bytes > 0 {
+            s.insert_span(0, bytes);
+            s.longest = bytes;
+        }
+        s
     }
 
-    /// The shortest one that is long enough, or its beginning.
+    #[inline]
+    fn bin(len: u64) -> (usize, usize) {
+        debug_assert!(len > 0);
+        let fl = len.ilog2() as usize;
+        let sl = if fl < SL_BITS as usize { (len - (1u64 << fl)) as usize } else { ((len >> (fl - SL_BITS as usize)) & (SL_COUNT as u64 - 1)) as usize };
+        (fl, sl)
+    }
+
+    #[inline]
+    fn bin_min(fl: usize, sl: usize) -> u64 {
+        if fl < SL_BITS as usize { (1u64 << fl) + sl as u64 } else { ((SL_COUNT as u64) + sl as u64) << (fl - SL_BITS as usize) }
+    }
+
+    #[inline]
+    fn bin_index(fl: usize, sl: usize) -> usize {
+        fl * SL_COUNT + sl
+    }
+
+    fn insert_span(&mut self, at: u64, len: u64) {
+        debug_assert!(len > 0);
+        let (fl, sl) = Self::bin(len);
+        let bin = Self::bin_index(fl, sl);
+        let old_head = self.heads[bin];
+        let node = FreeNode { at, len, bin: bin as u16, prev: NO_NODE, next: old_head };
+        let idx = if let Some(slot) = self.free_slots.pop() {
+            self.nodes[slot as usize] = node;
+            slot
+        } else {
+            let slot = self.nodes.len() as u32;
+            self.nodes.push(node);
+            slot
+        };
+        if old_head != NO_NODE {
+            self.nodes[old_head as usize].prev = idx;
+        }
+        self.heads[bin] = idx;
+        self.sl_bitmap[fl] |= 1u8 << sl;
+        self.fl_bitmap |= 1u64 << fl;
+        self.free.insert(at, len);
+        self.by_at.insert(at, idx);
+    }
+
+    fn unlink_idx(&mut self, idx: u32) -> (u64, u64) {
+        let node = self.nodes[idx as usize];
+        let bin = node.bin as usize;
+        if node.prev != NO_NODE {
+            self.nodes[node.prev as usize].next = node.next;
+        } else {
+            self.heads[bin] = node.next;
+        }
+        if node.next != NO_NODE {
+            self.nodes[node.next as usize].prev = node.prev;
+        }
+        if self.heads[bin] == NO_NODE {
+            let fl = bin / SL_COUNT;
+            let sl = bin % SL_COUNT;
+            self.sl_bitmap[fl] &= !(1u8 << sl);
+            if self.sl_bitmap[fl] == 0 {
+                self.fl_bitmap &= !(1u64 << fl);
+            }
+        }
+        self.free_slots.push(idx);
+        self.free.remove(&node.at);
+        self.by_at.remove(&node.at);
+        (node.at, node.len)
+    }
+
+    fn remove_at(&mut self, at: u64) {
+        if let Some(idx) = self.by_at.get(&at).copied() {
+            self.unlink_idx(idx);
+        }
+    }
+
+    /// Recomputes `longest` from the single highest non-empty bin in O(1) bin lookup.
+    fn recompute_longest(&mut self) {
+        if self.fl_bitmap == 0 {
+            self.longest = 0;
+            return;
+        }
+        let max_fl = 63 - self.fl_bitmap.leading_zeros() as usize;
+        let max_sl = 7 - self.sl_bitmap[max_fl].leading_zeros() as usize;
+        let mut idx = self.heads[Self::bin_index(max_fl, max_sl)];
+        let mut best = 0u64;
+        while idx != NO_NODE {
+            let node = self.nodes[idx as usize];
+            best = best.max(node.len);
+            idx = node.next;
+        }
+        self.longest = best;
+    }
+
+    /// Finds a node index whose span length is at least `bytes`, preferring the smallest fitting size class in O(1) bitmask lookup.
+    fn find_fitting(&self, bytes: u64) -> Option<u32> {
+        let (fl, sl) = Self::bin(bytes);
+        if self.sl_bitmap[fl] & (1u8 << sl) != 0 {
+            let bin = Self::bin_index(fl, sl);
+            if bytes == Self::bin_min(fl, sl) {
+                return Some(self.heads[bin]);
+            }
+            let mut idx = self.heads[bin];
+            let mut best: Option<(u32, u64, u64)> = None;
+            while idx != NO_NODE {
+                let node = self.nodes[idx as usize];
+                if node.len >= bytes && best.is_none_or(|(_, bl, ba)| (node.len, node.at) < (bl, ba)) {
+                    best = Some((idx, node.len, node.at));
+                    if node.len == bytes {
+                        break;
+                    }
+                }
+                idx = node.next;
+            }
+            if let Some((idx, ..)) = best {
+                return Some(idx);
+            }
+        }
+        // Check strictly higher second-level bins in the same first-level class.
+        if sl + 1 < SL_COUNT {
+            let higher_sl = self.sl_bitmap[fl] & !((1u8 << (sl + 1)) - 1);
+            if higher_sl != 0 {
+                let next_sl = higher_sl.trailing_zeros() as usize;
+                return Some(self.heads[Self::bin_index(fl, next_sl)]);
+            }
+        }
+        // Jump to the lowest non-empty higher first-level class.
+        if fl + 1 < FL_COUNT {
+            let higher_fl = self.fl_bitmap & (!0u64 << (fl + 1));
+            if higher_fl != 0 {
+                let next_fl = higher_fl.trailing_zeros() as usize;
+                let next_sl = self.sl_bitmap[next_fl].trailing_zeros() as usize;
+                return Some(self.heads[Self::bin_index(next_fl, next_sl)]);
+            }
+        }
+        None
+    }
+
+    /// The shortest size-class stretch that is long enough, or its beginning.
     fn take(&mut self, bytes: u64) -> Option<u64> {
+        if bytes == 0 {
+            if self.fl_bitmap == 0 {
+                return None;
+            }
+            let min_fl = self.fl_bitmap.trailing_zeros() as usize;
+            let min_sl = self.sl_bitmap[min_fl].trailing_zeros() as usize;
+            let idx = self.heads[Self::bin_index(min_fl, min_sl)];
+            return Some(self.nodes[idx as usize].at);
+        }
         if self.longest < bytes {
             return None;
         }
-        let (&at, &len) = self.free.iter().filter(|(_, len)| **len >= bytes).min_by_key(|(at, len)| (**len, **at))?;
-        self.free.remove(&at);
+        let idx = self.find_fitting(bytes)?;
+        let (at, len) = self.unlink_idx(idx);
         if len > bytes {
-            self.free.insert(at + bytes, len - bytes);
+            self.insert_span(at + bytes, len - bytes);
         }
         if len == self.longest {
-            self.longest = self.free.values().copied().max().unwrap_or(0);
+            self.recompute_longest();
         }
         Some(at)
     }
 
     fn give(&mut self, at: u64, bytes: u64) {
+        if bytes == 0 {
+            return;
+        }
         let (mut at, mut len) = (at, bytes);
         if let Some((&before, &its)) = self.free.range(..at).next_back()
             && before + its == at
         {
-            self.free.remove(&before);
+            self.remove_at(before);
             (at, len) = (before, its + len);
         }
-        if let Some(its) = self.free.remove(&(at + len)) {
+        let right = at + len;
+        if let Some(&its) = self.free.get(&right) {
+            self.remove_at(right);
             len += its;
         }
-        self.free.insert(at, len);
+        self.insert_span(at, len);
         self.longest = self.longest.max(len);
     }
+}
+
+struct SpareState<H> {
+    spares: [Vec<H>; 2],
+    wanted: [bool; 2],
+    stop: bool,
+}
+
+/// Background spare heap replenisher so `ID3D12Device::CreateHeap` stays off the texture-making hot path.
+///
+/// Generic over heap type `H` so replenishment coordination, fallback, and shutdown behavior can be verified in headless unit tests.
+struct SpareHeaps<H: Send + 'static> {
+    shared: Arc<(Mutex<SpareState<H>>, Condvar)>,
+    available: Arc<[AtomicUsize; 2]>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+impl<H: Send + 'static> SpareHeaps<H> {
+    fn new(prewarm: [bool; 2], make: impl Fn(usize) -> Result<H, String> + Send + 'static) -> Self {
+        let shared = Arc::new((Mutex::new(SpareState { spares: [Vec::new(), Vec::new()], wanted: prewarm, stop: false }), Condvar::new()));
+        let available = Arc::new([AtomicUsize::new(0), AtomicUsize::new(0)]);
+        let shared_bg = shared.clone();
+        let available_bg = available.clone();
+        let worker = std::thread::Builder::new()
+            .name("files-card-heaps".to_owned())
+            .spawn(move || {
+                loop {
+                    let kind = {
+                        let mut s = lock(&shared_bg.0);
+                        loop {
+                            if s.stop {
+                                return;
+                            }
+                            if let Some(k) = (0..2).find(|&k| s.wanted[k] && s.spares[k].len() < SPARE_TARGET) {
+                                break k;
+                            }
+                            s = shared_bg.1.wait(s).unwrap_or_else(|e| e.into_inner());
+                        }
+                    };
+                    // Create heap strictly outside the mutex so hot-path take/drop never blocks on driver allocation.
+                    let created = make(kind);
+                    let discard = {
+                        let mut s = lock(&shared_bg.0);
+                        match created {
+                            Ok(heap) => {
+                                if !s.stop && s.wanted[kind] && s.spares[kind].len() < SPARE_TARGET {
+                                    s.spares[kind].push(heap);
+                                    available_bg[kind].store(s.spares[kind].len(), Relaxed);
+                                    None
+                                } else {
+                                    Some(heap)
+                                }
+                            }
+                            Err(_) => {
+                                // Do not busy-loop on allocation failures; wait for the next explicit request.
+                                s.wanted[kind] = false;
+                                None
+                            }
+                        }
+                    };
+                    drop(discard);
+                }
+            })
+            .ok();
+        if worker.is_none() {
+            lock(&shared.0).wanted = [false, false];
+        }
+        Self { shared, available, worker }
+    }
+
+    #[inline]
+    fn has_spare(&self, kind: usize) -> bool {
+        self.available[kind].load(Relaxed) > 0
+    }
+
+    /// Requests asynchronous replenishment for `kind` if no spare is currently ready.
+    fn request(&self, kind: usize) {
+        if self.available[kind].load(Relaxed) >= SPARE_TARGET || self.worker.is_none() {
+            return;
+        }
+        let notify = {
+            let mut s = lock(&self.shared.0);
+            if !s.stop && !s.wanted[kind] && s.spares[kind].len() < SPARE_TARGET {
+                s.wanted[kind] = true;
+                true
+            } else {
+                false
+            }
+        };
+        if notify {
+            self.shared.1.notify_one();
+        }
+    }
+
+    /// Pops a pre-allocated spare heap for `kind` if ready, without blocking. Triggers background replenishment when `replenish` is true.
+    fn take(&self, kind: usize, replenish: bool) -> Option<H> {
+        let (heap, notify) = {
+            let mut s = lock(&self.shared.0);
+            let heap = s.spares[kind].pop();
+            self.available[kind].store(s.spares[kind].len(), Relaxed);
+            let want = replenish && self.worker.is_some() && !s.stop;
+            s.wanted[kind] = want;
+            (heap, want && s.spares[kind].len() < SPARE_TARGET)
+        };
+        if notify {
+            self.shared.1.notify_one();
+        }
+        heap
+    }
+
+    /// Releases cached spare heaps and pauses background replenishment (e.g. under VRAM pressure).
+    fn clear(&self) {
+        let drained = {
+            let mut s = lock(&self.shared.0);
+            s.wanted = [false, false];
+            let a = std::mem::take(&mut s.spares[0]);
+            let b = std::mem::take(&mut s.spares[1]);
+            self.available[0].store(0, Relaxed);
+            self.available[1].store(0, Relaxed);
+            (a, b)
+        };
+        drop(drained);
+    }
+}
+
+impl<H: Send + 'static> Drop for SpareHeaps<H> {
+    fn drop(&mut self) {
+        let drained = {
+            let mut s = lock(&self.shared.0);
+            s.stop = true;
+            s.wanted = [false, false];
+            let a = std::mem::take(&mut s.spares[0]);
+            let b = std::mem::take(&mut s.spares[1]);
+            self.available[0].store(0, Relaxed);
+            self.available[1].store(0, Relaxed);
+            (a, b)
+        };
+        self.shared.1.notify_all();
+        drop(drained);
+        if let Some(handle) = self.worker.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn create_heap(device: &ID3D12Device10, size: u64) -> Result<ID3D12Heap, String> {
+    let desc = D3D12_HEAP_DESC {
+        SizeInBytes: size,
+        Properties: D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
+        Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES | D3D12_HEAP_FLAG_CREATE_NOT_ZEROED,
+        ..Default::default()
+    };
+    let mut heap: Option<ID3D12Heap> = None;
+    // SAFETY: ID3D12Device::CreateHeap is free-threaded and `desc` lives for the call.
+    unsafe { device.CreateHeap(&desc, &mut heap) }.map_err(err("a heap for textures"))?;
+    heap.ok_or_else(|| "no heap for textures".to_owned())
 }
 
 struct Heap {
@@ -394,6 +745,7 @@ pub(super) struct Card {
     /// Textures in blocks may begin with a level that ends within one.
     broken_blocks: bool,
     heaps: Mutex<[Vec<Option<Heap>>; 2]>,
+    spares: SpareHeaps<ID3D12Heap>,
     graves: Mutex<Vec<(ID3D12Resource, Place)>>,
     /// Textures that are to lie elsewhere.
     moves: Mutex<VecDeque<Weak<Tex>>>,
@@ -427,12 +779,16 @@ impl Card {
             let mut o = D3D12_FEATURE_DATA_D3D12_OPTIONS8::default();
             let asked = device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS8, (&raw mut o).cast(), size_of_val(&o) as u32);
             let adapter = CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0)).and_then(|f| f.EnumAdapterByLuid(device.GetAdapterLuid())).ok();
+            let device: ID3D12Device10 = device.cast().map_err(err("the device is no ID3D12Device10"))?;
+            let bg_device = device.clone();
+            let spares = SpareHeaps::new([true, true], move |kind| create_heap(&bg_device, HEAP[kind]));
             Ok(Arc::new(Card {
                 queue,
                 fence: device.CreateFence(0, D3D12_FENCE_FLAG_NONE).map_err(err("the files' fence"))?,
                 sent: Mutex::new(0),
                 broken_blocks: asked.is_ok() && o.UnalignedBlockTexturesSupported.as_bool(),
                 heaps: Mutex::default(),
+                spares,
                 graves: Mutex::default(),
                 moves: Mutex::default(),
                 short: AtomicBool::new(false),
@@ -442,7 +798,7 @@ impl Card {
                 adapter,
                 failures: Mutex::default(),
                 counts: Counts::default(),
-                device: device.cast().map_err(err("the device is no ID3D12Device10"))?,
+                device,
             }))
         }
     }
@@ -460,33 +816,49 @@ impl Card {
     /// A stretch of a heap of this kind for a texture, and the heap.
     fn take(&self, kind: usize, bytes: u64, of: &Weak<Tex>) -> Result<(ID3D12Heap, Place), String> {
         let bytes = bytes.max(1).next_multiple_of(STEP[kind]);
-        let mut heaps = lock(&self.heaps);
-        for (n, h) in heaps[kind].iter_mut().enumerate() {
-            if let Some(h) = h
-                && h.closing.is_none()
-                && let Some(at) = h.stretches.take(bytes)
-            {
-                h.empty = None;
-                h.used += bytes;
-                h.of.insert(at, of.clone());
-                return Ok((h.heap.clone(), Place { kind, heap: n, at, bytes }));
+        {
+            let mut heaps = lock(&self.heaps);
+            let mut free_total = 0u64;
+            let mut found = None;
+            for (n, h) in heaps[kind].iter_mut().enumerate() {
+                if let Some(h) = h
+                    && h.closing.is_none()
+                {
+                    if found.is_none()
+                        && let Some(at) = h.stretches.take(bytes)
+                    {
+                        h.empty = None;
+                        h.used += bytes;
+                        h.of.insert(at, of.clone());
+                        found = Some((h.heap.clone(), Place { kind, heap: n, at, bytes }));
+                    }
+                    free_total += h.bytes - h.used;
+                }
+            }
+            if let Some(res) = found {
+                drop(heaps);
+                if free_total < HEAP[kind] / 2 && !self.short.load(Relaxed) && !self.spares.has_spare(kind) {
+                    self.spares.request(kind);
+                }
+                return Ok(res);
             }
         }
+        // Acquire a pre-allocated spare or fall back to synchronous creation strictly outside `self.heaps`.
         let size = HEAP[kind].max(bytes);
-        let desc = D3D12_HEAP_DESC {
-            SizeInBytes: size,
-            Properties: D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
-            Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES | D3D12_HEAP_FLAG_CREATE_NOT_ZEROED,
-            ..Default::default()
+        let replenish = !self.short.load(Relaxed);
+        let heap = if size == HEAP[kind] {
+            match self.spares.take(kind, replenish) {
+                Some(heap) => heap,
+                None => create_heap(&self.device, size)?,
+            }
+        } else {
+            create_heap(&self.device, size)?
         };
-        let mut heap: Option<ID3D12Heap> = None;
-        // SAFETY: a plain creation.
-        unsafe { self.device.CreateHeap(&desc, &mut heap) }.map_err(err("a heap for textures"))?;
-        let heap = heap.ok_or("no heap for textures")?;
         let mut stretches = Stretches::of(size);
         let at = stretches.take(bytes).ok_or("a heap too short")?;
         let of = BTreeMap::from([(at, of.clone())]);
         let new = Some(Heap { heap: heap.clone(), bytes: size, used: bytes, stretches, of, empty: None, closing: None, rests: None });
+        let mut heaps = lock(&self.heaps);
         let n = match heaps[kind].iter().position(Option::is_none) {
             Some(n) => {
                 heaps[kind][n] = new;
@@ -1029,6 +1401,9 @@ impl Worker {
     fn tidy(card: &Card) {
         let mut gone = Vec::new();
         let short = card.short.load(Relaxed);
+        if short {
+            card.spares.clear();
+        }
         for h in lock(&card.heaps).iter_mut().flatten() {
             if h.as_ref().is_some_and(|h| h.empty.is_some_and(|e| short || h.closing.is_some() || e.elapsed() >= KEPT)) {
                 card.counts.emptied.fetch_add(u64::from(h.as_ref().is_some_and(|h| h.closing.is_some())), Relaxed);
@@ -1283,5 +1658,281 @@ mod tests {
         promote(&mut q, &mut urgent, 20);
         assert_eq!(urgent, 2);
         assert_eq!(q.iter().copied().collect::<Vec<_>>(), vec![40, 20, 10, 30, 50]);
+    }
+
+    fn assert_stretches_invariants(s: &Stretches, total_bytes: u64, allocated: &[(u64, u64)]) {
+        let mut expected_longest = 0u64;
+        let mut free_total = 0u64;
+        let mut prev_end: Option<u64> = None;
+        for (&at, &len) in &s.free {
+            assert!(len > 0, "zero-length free span at {at}");
+            if let Some(pe) = prev_end {
+                assert!(pe < at, "touching or overlapping free spans: prev_end={pe}, at={at}");
+            }
+            prev_end = Some(at + len);
+            free_total += len;
+            expected_longest = expected_longest.max(len);
+            let idx = *s.by_at.get(&at).expect("free span missing from by_at");
+            let node = s.nodes[idx as usize];
+            assert_eq!((node.at, node.len), (at, len));
+        }
+        assert_eq!(s.longest, expected_longest, "longest mismatch");
+        assert_eq!(s.by_at.len(), s.free.len(), "by_at len mismatch");
+        let alloc_total: u64 = allocated.iter().map(|&(_, l)| l).sum();
+        assert_eq!(free_total + alloc_total, total_bytes, "byte conservation violated");
+        let mut counted_in_bins = 0usize;
+        for fl in 0..FL_COUNT {
+            let fl_set = (s.fl_bitmap & (1u64 << fl)) != 0;
+            assert_eq!(fl_set, s.sl_bitmap[fl] != 0, "fl_bitmap mismatch at fl={fl}");
+            for sl in 0..SL_COUNT {
+                let sl_set = (s.sl_bitmap[fl] & (1u8 << sl)) != 0;
+                let head = s.heads[Stretches::bin_index(fl, sl)];
+                assert_eq!(sl_set, head != NO_NODE, "sl_bitmap mismatch at ({fl}, {sl})");
+                let mut idx = head;
+                let mut prev = NO_NODE;
+                while idx != NO_NODE {
+                    let node = s.nodes[idx as usize];
+                    assert_eq!(node.prev, prev, "broken prev link");
+                    assert_eq!(Stretches::bin(node.len), (fl, sl), "node in wrong bin");
+                    counted_in_bins += 1;
+                    prev = idx;
+                    idx = node.next;
+                }
+            }
+        }
+        assert_eq!(counted_in_bins, s.free.len(), "bin node count mismatch");
+    }
+
+    #[test]
+    fn stretches_bin_boundaries_and_edge_cases() {
+        // Exact bins for 1..=7, powers of two, sub-bin boundaries, and u64::MAX.
+        for len in 1..=64u64 {
+            let (fl, sl) = Stretches::bin(len);
+            let min = Stretches::bin_min(fl, sl);
+            assert!(len >= min, "len={len} < bin_min({fl}, {sl})={min}");
+        }
+        for exp in 0..64u32 {
+            let v = 1u64 << exp;
+            let (fl, sl) = Stretches::bin(v);
+            assert_eq!((fl, sl), (exp as usize, 0));
+            assert_eq!(Stretches::bin_min(fl, sl), v);
+        }
+        let (fl_max, sl_max) = Stretches::bin(u64::MAX);
+        assert_eq!((fl_max, sl_max), (63, SL_COUNT - 1));
+        assert_eq!(Stretches::bin_min(fl_max, sl_max), 7u64 << 61);
+
+        // Zero-byte heap and zero-byte operations.
+        let mut empty = Stretches::of(0);
+        assert_eq!(empty.longest, 0);
+        assert_eq!(empty.take(0), None);
+        assert_eq!(empty.take(1), None);
+        empty.give(0, 0);
+        assert_stretches_invariants(&empty, 0, &[]);
+
+        // Non-empty zero-byte take and give.
+        let mut s = Stretches::of(64);
+        assert_eq!(s.take(0), Some(0));
+        s.give(0, 0);
+        assert_stretches_invariants(&s, 64, &[]);
+
+        // Within-bin non-aligned request (e.g. len=24 and len=26 in [24..28), request 25).
+        let mut s2 = Stretches::of(100);
+        let a = s2.take(24).unwrap();
+        let b = s2.take(10).unwrap();
+        let c = s2.take(26).unwrap();
+        let d = s2.take(40).unwrap();
+        assert_eq!((a, b, c, d), (0, 24, 34, 60));
+        s2.give(a, 24);
+        s2.give(c, 26);
+        assert_eq!(s2.longest, 26);
+        // Must skip len=24 in the same sub-bin and return len=26 at offset 34.
+        assert_eq!(s2.take(25), Some(34));
+        assert_eq!(s2.longest, 24);
+        assert_stretches_invariants(&s2, 100, &[(24, 10), (34, 25), (60, 40)]);
+    }
+
+    #[test]
+    fn stretches_coalescing_left_right_both_and_realistic_heap_alignment() {
+        let heap_bytes = HEAP[1]; // 32 MiB
+        let step = STEP[1]; // 64 KiB
+        let mut s = Stretches::of(heap_bytes);
+        let mut live = Vec::new();
+
+        // Allocate mixed realistic texture sizes (64 KiB, 128 KiB, 256 KiB, 512 KiB, 1 MiB, 4 MiB).
+        let sizes = [step, step * 2, step * 3, step * 4, step * 8, step * 16, step * 64];
+        let mut idx = 0usize;
+        while let Some(at) = s.take(sizes[idx % sizes.len()]) {
+            let len = sizes[idx % sizes.len()];
+            assert_eq!(at % step, 0, "misaligned offset {at}");
+            live.push((at, len));
+            idx += 1;
+        }
+        assert_stretches_invariants(&s, heap_bytes, &live);
+
+        // Free every other block to induce heavy fragmentation.
+        let mut kept = Vec::new();
+        for (i, (at, len)) in live.into_iter().enumerate() {
+            if i % 2 == 0 {
+                s.give(at, len);
+            } else {
+                kept.push((at, len));
+            }
+        }
+        assert_stretches_invariants(&s, heap_bytes, &kept);
+
+        // Re-allocate into fragmented holes across size classes.
+        for &sz in &[step * 4, step * 2, step, step * 8, step * 3] {
+            for _ in 0..8 {
+                if let Some(at) = s.take(sz) {
+                    assert_eq!(at % step, 0);
+                    kept.push((at, sz));
+                }
+            }
+        }
+        assert_stretches_invariants(&s, heap_bytes, &kept);
+
+        // Free remaining blocks in pseudo-random order to exercise left, right, and double-sided coalescing.
+        let mut order: Vec<usize> = (0..kept.len()).collect();
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        for i in (1..order.len()).rev() {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let j = (seed as usize) % (i + 1);
+            order.swap(i, j);
+        }
+        for i in order {
+            let (at, len) = kept[i];
+            s.give(at, len);
+        }
+        assert_eq!(s.longest, heap_bytes);
+        assert_eq!(s.free, BTreeMap::from([(0, heap_bytes)]));
+        assert_stretches_invariants(&s, heap_bytes, &[]);
+    }
+
+    #[test]
+    fn spare_heaps_prewarms_replenishes_and_clears() {
+        let next_id = Arc::new(AtomicUsize::new(1));
+        let next_id_bg = next_id.clone();
+        let spares = SpareHeaps::new([true, true], move |kind| {
+            let id = next_id_bg.fetch_add(1, Relaxed);
+            Ok((kind, id))
+        });
+
+        let wait_ready = |sp: &SpareHeaps<(usize, usize)>, kind: usize| {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while !sp.has_spare(kind) {
+                assert!(Instant::now() < deadline, "timed out waiting for spare kind={kind}");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+
+        wait_ready(&spares, 0);
+        wait_ready(&spares, 1);
+
+        let h0 = spares.take(0, true).expect("prewarmed kind 0");
+        assert_eq!(h0.0, 0);
+        // Should automatically replenish kind 0 in the background.
+        wait_ready(&spares, 0);
+        let h0_next = spares.take(0, false).expect("replenished kind 0");
+        assert_eq!(h0_next.0, 0);
+        assert_ne!(h0_next.1, h0.1);
+
+        // With replenish=false, kind 0 should stay empty until explicitly requested.
+        std::thread::sleep(Duration::from_millis(15));
+        assert!(!spares.has_spare(0));
+        spares.request(0);
+        wait_ready(&spares, 0);
+
+        // clear() drops cached spares and pauses replenishment.
+        spares.clear();
+        assert!(!spares.has_spare(0));
+        assert!(!spares.has_spare(1));
+        assert_eq!(spares.take(0, false), None);
+        assert_eq!(spares.take(1, false), None);
+    }
+
+    #[test]
+    fn spare_heaps_fallback_when_busy_and_clean_drop_in_flight() {
+        let entered = Arc::new((Mutex::new(false), Condvar::new()));
+        let release = Arc::new((Mutex::new(false), Condvar::new()));
+        let dropped_heaps = Arc::new(AtomicUsize::new(0));
+
+        struct TrackedHeap(Arc<AtomicUsize>);
+        impl Drop for TrackedHeap {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Relaxed);
+            }
+        }
+
+        let entered_bg = entered.clone();
+        let release_bg = release.clone();
+        let dropped_bg = dropped_heaps.clone();
+        let spares = SpareHeaps::new([true, false], move |_kind| {
+            {
+                let mut e = lock(&entered_bg.0);
+                *e = true;
+                entered_bg.1.notify_all();
+            }
+            let mut r = lock(&release_bg.0);
+            while !*r {
+                r = release_bg.1.wait(r).unwrap_or_else(|e| e.into_inner());
+            }
+            Ok(TrackedHeap(dropped_bg.clone()))
+        });
+
+        // Wait until background thread is blocked inside the factory.
+        {
+            let mut e = lock(&entered.0);
+            while !*e {
+                e = entered.1.wait(e).unwrap_or_else(|e| e.into_inner());
+            }
+        }
+
+        // Hot-path take must return None immediately without blocking on the in-flight factory.
+        let started = Instant::now();
+        assert!(spares.take(0, true).is_none());
+        assert!(started.elapsed() < Duration::from_millis(200), "take blocked on in-flight creation");
+
+        // Release factory shortly after drop begins so Drop exercises joining an in-flight worker.
+        let release_thread = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(15));
+            *lock(&release.0) = true;
+            release.1.notify_all();
+        });
+        drop(spares);
+        release_thread.join().unwrap();
+
+        // The in-flight heap created during shutdown must have been dropped cleanly.
+        assert_eq!(dropped_heaps.load(Relaxed), 1);
+    }
+
+    #[test]
+    fn spare_heaps_error_does_not_spin_and_recovers_on_request() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let fail = Arc::new(AtomicBool::new(true));
+        let calls_bg = calls.clone();
+        let fail_bg = fail.clone();
+        let spares = SpareHeaps::new([true, false], move |kind| {
+            calls_bg.fetch_add(1, Relaxed);
+            if fail_bg.load(Relaxed) { Err("simulated OOM".to_owned()) } else { Ok(kind) }
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while calls.load(Relaxed) == 0 {
+            assert!(Instant::now() < deadline, "factory never called");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        std::thread::sleep(Duration::from_millis(25));
+        assert_eq!(calls.load(Relaxed), 1, "background thread spun after factory error");
+        assert!(!spares.has_spare(0));
+
+        // After error clears, an explicit request should succeed.
+        fail.store(false, Relaxed);
+        spares.request(0);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !spares.has_spare(0) {
+            assert!(Instant::now() < deadline, "did not recover after request");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(spares.take(0, false), Some(0));
     }
 }

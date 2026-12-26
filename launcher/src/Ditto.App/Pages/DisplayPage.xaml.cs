@@ -12,8 +12,8 @@ public sealed partial class DisplayPage : Page, ISearchTargetPage
     private readonly MainViewModel _vm = App.ViewModel;
     private readonly Dictionary<string, Border> _rowMap = new(StringComparer.OrdinalIgnoreCase);
 
-    private static readonly string[] ScreenKeys = ["resolution", "display_mode", "hdr", "frame_rate", "gamma", "frame_pacing"];
-    private static readonly string[] OverlayKeys = ["perf_overlay", "panel_scale", "panel_side", "perf_alerts"];
+    private static readonly string[] ScreenKeys = ["resolution", "display_mode", "hdr", "frame_rate", "gamma"];
+    private static readonly string[] OverlayKeys = ["perf_overlay", "panel_scale", "panel_side"];
     private bool _loading;
 
     public DisplayPage()

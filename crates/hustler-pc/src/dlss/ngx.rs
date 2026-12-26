@@ -386,6 +386,7 @@ impl Ngx {
         Err(format!("NGX refused DLSS-NR feature creation ({})", said(last)))
     }
 
+    /// Records one DLSS 5 Neural Rendering pass. All textures are in `COMMON` before and after it.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn evaluate_nr_feature(
         &self,
@@ -408,8 +409,26 @@ impl Ngx {
         map.set_u32(c"Render.Subrect.Dimensions.Width", size[0]);
         map.set_u32(c"Render.Subrect.Dimensions.Height", size[1]);
         map.set_i32(c"Reset", i32::from(reset));
-        // SAFETY: open command list, live NGX handle, and valid D3D12 resources.
+        let turn = |there: bool| {
+            let resolve = |slot| match slot {
+                NrResourceSlot::ColorIn => color_in,
+                NrResourceSlot::Depth => depth,
+                NrResourceSlot::Motion => motion,
+                NrResourceSlot::ColorOut => color_out,
+            };
+            let all = NR_EVALUATE_RESOURCES.map(|(slot, layout, access)| barrier(resolve(slot), layout, access, there));
+            let group = D3D12_BARRIER_GROUP {
+                Type: D3D12_BARRIER_TYPE_TEXTURE,
+                NumBarriers: all.len() as u32,
+                Anonymous: D3D12_BARRIER_GROUP_0 { pTextureBarriers: all.as_ptr() },
+            };
+            // SAFETY: an open list, and barriers that live for the call.
+            unsafe { list.Barrier(&[group]) };
+        };
+        turn(true);
+        // SAFETY: open command list, live NGX handle, and valid D3D12 resources in required layouts.
         let result = unsafe { (self.evaluate)(list.as_raw(), handle as *const c_void, map.params, std::ptr::null()) };
+        turn(false);
         if succeeded(result) { Ok(()) } else { Err(format!("DLSS-NR evaluation failed ({})", said(result))) }
     }
 
@@ -710,11 +729,40 @@ impl Drop for Feature {
     }
 }
 
-/// `there`: from `COMMON` to `layout`; otherwise back.
-fn barrier(texture: &ID3D12Resource, layout: D3D12_BARRIER_LAYOUT, access: D3D12_BARRIER_ACCESS, there: bool) -> D3D12_TEXTURE_BARRIER {
+type BarrierState = (D3D12_BARRIER_SYNC, D3D12_BARRIER_ACCESS, D3D12_BARRIER_LAYOUT);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NrResourceSlot {
+    ColorIn,
+    Depth,
+    Motion,
+    ColorOut,
+}
+
+const NR_EVALUATE_RESOURCES: [(NrResourceSlot, D3D12_BARRIER_LAYOUT, D3D12_BARRIER_ACCESS); 4] = [
+    (NrResourceSlot::ColorIn, D3D12_BARRIER_LAYOUT_SHADER_RESOURCE, D3D12_BARRIER_ACCESS_SHADER_RESOURCE),
+    (NrResourceSlot::Depth, D3D12_BARRIER_LAYOUT_SHADER_RESOURCE, D3D12_BARRIER_ACCESS_SHADER_RESOURCE),
+    (NrResourceSlot::Motion, D3D12_BARRIER_LAYOUT_SHADER_RESOURCE, D3D12_BARRIER_ACCESS_SHADER_RESOURCE),
+    (NrResourceSlot::ColorOut, D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS, D3D12_BARRIER_ACCESS_UNORDERED_ACCESS),
+];
+
+fn barrier_states(layout: D3D12_BARRIER_LAYOUT, access: D3D12_BARRIER_ACCESS, there: bool) -> (BarrierState, BarrierState) {
     let home = (D3D12_BARRIER_SYNC_ALL, D3D12_BARRIER_ACCESS_COMMON, D3D12_BARRIER_LAYOUT_COMMON);
     let away = (D3D12_BARRIER_SYNC_COMPUTE_SHADING, access, layout);
-    let (before, after) = if there { (home, away) } else { (away, home) };
+    if there { (home, away) } else { (away, home) }
+}
+
+#[cfg(test)]
+fn nr_evaluate_barrier_plan(there: bool) -> [(NrResourceSlot, BarrierState, BarrierState); 4] {
+    NR_EVALUATE_RESOURCES.map(|(slot, layout, access)| {
+        let (before, after) = barrier_states(layout, access, there);
+        (slot, before, after)
+    })
+}
+
+/// `there`: from `COMMON` to `layout`; otherwise back.
+fn barrier(texture: &ID3D12Resource, layout: D3D12_BARRIER_LAYOUT, access: D3D12_BARRIER_ACCESS, there: bool) -> D3D12_TEXTURE_BARRIER {
+    let (before, after) = barrier_states(layout, access, there);
     D3D12_TEXTURE_BARRIER {
         SyncBefore: before.0,
         SyncAfter: after.0,
@@ -762,6 +810,49 @@ mod tests {
         assert_eq!(rr_preset_for_driver(RR_PRESET_F, Some(621_47)), (RR_PRESET_F, false));
         assert_eq!(rr_preset_for_driver(RR_PRESET_D, Some(576_88)), (RR_PRESET_D, false));
         assert_eq!(rr_preset_for_driver(RR_PRESET_E, Some(576_88)), (RR_PRESET_E, false));
+    }
+
+    #[test]
+    fn nr_evaluate_barriers_bracket_all_textures_with_common() {
+        let common = (D3D12_BARRIER_SYNC_ALL, D3D12_BARRIER_ACCESS_COMMON, D3D12_BARRIER_LAYOUT_COMMON);
+        let srv = (
+            D3D12_BARRIER_SYNC_COMPUTE_SHADING,
+            D3D12_BARRIER_ACCESS_SHADER_RESOURCE,
+            D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,
+        );
+        let uav = (
+            D3D12_BARRIER_SYNC_COMPUTE_SHADING,
+            D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
+            D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS,
+        );
+
+        let enter = nr_evaluate_barrier_plan(true);
+        let exit = nr_evaluate_barrier_plan(false);
+
+        assert_eq!(
+            enter,
+            [
+                (NrResourceSlot::ColorIn, common, srv),
+                (NrResourceSlot::Depth, common, srv),
+                (NrResourceSlot::Motion, common, srv),
+                (NrResourceSlot::ColorOut, common, uav),
+            ]
+        );
+        assert_eq!(
+            exit,
+            [
+                (NrResourceSlot::ColorIn, srv, common),
+                (NrResourceSlot::Depth, srv, common),
+                (NrResourceSlot::Motion, srv, common),
+                (NrResourceSlot::ColorOut, uav, common),
+            ]
+        );
+        for ((slot_in, before_in, after_in), (slot_out, before_out, after_out)) in enter.into_iter().zip(exit) {
+            assert_eq!(slot_in, slot_out);
+            assert_eq!(before_in, common);
+            assert_eq!(before_out, after_in);
+            assert_eq!(after_out, common);
+        }
     }
 
     #[test]

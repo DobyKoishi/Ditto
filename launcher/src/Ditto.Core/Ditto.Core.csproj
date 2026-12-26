@@ -10,5 +10,6 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="System.Management" Version="8.0.0" />
+    <InternalsVisibleTo Include="Ditto.Core.Tests" />
   </ItemGroup>
 </Project>

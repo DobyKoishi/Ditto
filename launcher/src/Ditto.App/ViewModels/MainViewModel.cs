@@ -118,6 +118,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private bool _isBusySystem;
     private bool _isGameRunning;
     private bool _isCompiling;
+    private int _isLaunchingGame;
+    private int _isStartingCompile;
     private string _compileLogText = string.Empty;
     private string _selectedLogContent = string.Empty;
     private string _selectedLogPath = string.Empty;
@@ -217,26 +219,26 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public void ShowPreviewUpdatePopup()
     {
         const string sampleNotes =
-            "**Ditto v0.7.4** fixes in-game Photo Mode PNG export, adds legacy `render.pack` detection, and improves update handling.\n\n" +
+            "**Ditto v0.8.1** preview release notes.\n\n" +
             "### What's New\n" +
-            "- **Auto-check & in-app update**: Checks GitHub Releases on startup and shows a bottom-right changelog popup with SHA-256 verification and one-click apply.\n" +
-            "- **Photo Mode PNG capture fix**: Corrected `XAppCaptureTakeScreenshotResult` to the exact 252-byte Xbox GDK layout and moved HDR10 conversion off the present thread.\n" +
-            "- **Legacy `render.pack` detection**: Flags packs under 35,000 programs on **System** so users can rebuild cleanly.\n\n" +
+            "- **CPU & D3D12 Async Compute**: Wave 1 CPU command recording optimizations and 4-queue D3D12 Async Compute routing with low-fragmentation `CrossQueueBridge` sync.\n" +
+            "- **Shader Compiler & `render.pack`**: Ported LMB DXIL optimization passes and Nerr raw reflection / water ray-cycle rules (rebuild `render.pack` via **System -> Build shader pack**).\n" +
+            "- **Complete DLSS-RR Reflections**: Frame-1 unified `R16G16_FLOAT` hit-distance capture, `u4` Specular Motion Vectors, `RR_TOKSVIG` roughness broadening, and `ORDERED_WET` coat handling.\n\n" +
             "---\n\n" +
             "### 更新内容 (简体中文)\n" +
-            "- **启动自动检查与一键更新**：每次启动自动查询 GitHub Releases，在右下角弹出双语更新日志卡片，支持 SHA-256 校验与原地更新重启。\n" +
-            "- **修复拍照模式 PNG 保存**：将 `XAppCaptureTakeScreenshotResult` 修正为 252 字节，并将 HDR10 PQ 转 sRGB 移至后台工作线程。\n" +
-            "- **检测旧版 `render.pack`**：在系统页提示低于 35,000 个程序的旧包重建以消除阴影方块。";
+            "- **CPU 与 D3D12 异步计算**：Wave 1 CPU 命令录制优化，以及带低碎片 `CrossQueueBridge` 同步的 4 队列 D3D12 异步计算路由。\n" +
+            "- **着色器编译与 `render.pack`**：移植 LMB DXIL 优化通道与 Nerr 原始反射 / 水面光线循环规则（请在 **系统 -> 生成着色器包** 重建 `render.pack`）。\n" +
+            "- **完整 DLSS-RR 反射**：首帧生效的统一 `R16G16_FLOAT` 命中距离捕获、`u4` 镜面运动向量、`RR_TOKSVIG` 粗糙度展宽与 `ORDERED_WET` 湿润涂层处理。";
 
         UpdateResult = new UpdateCheckResult(
             UpdateCheckStatus.UpdateAvailable,
             UpdateCheckService.CurrentVersion,
-            "v0.7.4",
-            "Ditto v0.7.4",
+            "v0.8.1",
+            "Ditto v0.8.1",
             sampleNotes,
             "https://github.com/DobyKoishi/Ditto/releases/latest",
-            "Ditto-v0.7.4-win-x64.zip",
-            "https://github.com/DobyKoishi/Ditto/releases/latest/download/Ditto-v0.7.4-win-x64.zip",
+            "Ditto-v0.8.1-win-x64.zip",
+            "https://github.com/DobyKoishi/Ditto/releases/latest/download/Ditto-v0.8.1-win-x64.zip",
             null,
             "https://github.com/DobyKoishi/Ditto/releases/latest/download/SHA256SUMS.txt");
         IsUpdatePopupVisible = true;
@@ -912,10 +914,15 @@ public sealed class MainViewModel : INotifyPropertyChanged
             return;
         }
 
-        if (!await EnsureCoreAssetsBuiltAsync()) return;
+        if (Interlocked.Exchange(ref _isLaunchingGame, 1) != 0) return;
 
+        Process? proc = null;
+        var monitorStarted = false;
         try
         {
+            if (!await EnsureCoreAssetsBuiltAsync()) return;
+            if (IsGameRunning) return;
+
             var logDir = RuntimeLaunchBuilder.GetLogDirectory(Config);
             Directory.CreateDirectory(logDir);
             Directory.CreateDirectory(Config.Paths.DataDir);
@@ -923,9 +930,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
             var logPath = Path.Combine(logDir, "play.log");
             var psi = RuntimeLaunchBuilder.BuildPlayStartInfo(Config, _settingsDoc.GetAllValues());
-            var proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start game process.");
-            _gameProcess = proc;
-            _gameStartTime = DateTimeOffset.UtcNow;
+            proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start game process.");
+            var startedProc = proc;
+            var startTime = DateTimeOffset.UtcNow;
+            _gameProcess = startedProc;
+            _gameStartTime = startTime;
             IsGameRunning = true;
 
             if (Config.Launch.AutoMinimize && App.MainWindowInstance is not null)
@@ -933,35 +942,99 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 App.MainWindowInstance.MinimizeWindow();
             }
 
+            monitorStarted = true;
             _ = Task.Run(async () =>
             {
-                await using var logWriter = new StreamWriter(logPath, append: false, new UTF8Encoding(false)) { AutoFlush = true };
-                var stdoutTask = PumpStreamAsync(proc.StandardOutput, logWriter, null);
-                var stderrTask = PumpStreamAsync(proc.StandardError, logWriter, null);
-                await Task.WhenAll(stdoutTask, stderrTask, proc.WaitForExitAsync());
-
-                var exitCode = proc.ExitCode;
-                var duration = _gameStartTime.HasValue
-                    ? (long)(DateTimeOffset.UtcNow - _gameStartTime.Value).TotalSeconds
-                    : 0;
-                _playtime = PlaytimeService.RecordSession(duration);
-                _gameProcess = null;
-                _gameStartTime = null;
-
-                RunOnUi(() =>
+                int? exitCode = null;
+                Exception? monitorError = null;
+                try
                 {
-                    IsGameRunning = false;
-                    Notify(nameof(TotalPlaytimeText));
-                    Notify(nameof(LastSessionText));
-                    RefreshLogs();
-                    ShowStatus($"{Loc.Get("MsgGameExited")}: {exitCode}", exitCode == 0 ? "Informational" : "Warning");
-                });
+                    StreamWriter? logWriter = null;
+                    try
+                    {
+                        logWriter = new StreamWriter(logPath, append: false, new UTF8Encoding(false)) { AutoFlush = true };
+                    }
+                    catch (IOException ex)
+                    {
+                        monitorError ??= ex;
+                    }
+
+                    await using (logWriter)
+                    {
+                        await Task.WhenAll(
+                            ProcessLogPump.PumpStreamsAsync(
+                                startedProc.StandardOutput,
+                                startedProc.StandardError,
+                                logWriter,
+                                onWriteError: ex => monitorError ??= ex),
+                            startedProc.WaitForExitAsync());
+                    }
+
+                    exitCode = startedProc.ExitCode;
+                }
+                catch (Exception ex)
+                {
+                    monitorError ??= ex;
+                }
+                finally
+                {
+                    var duration = (long)(DateTimeOffset.UtcNow - startTime).TotalSeconds;
+                    try
+                    {
+                        _playtime = PlaytimeService.RecordSession(duration);
+                    }
+                    catch (Exception ex)
+                    {
+                        monitorError ??= ex;
+                    }
+
+                    Interlocked.CompareExchange(ref _gameProcess, null, startedProc);
+                    _gameStartTime = null;
+
+                    try
+                    {
+                        startedProc.Dispose();
+                    }
+                    catch
+                    {
+                        // Ignore disposal errors during process cleanup.
+                    }
+
+                    RunOnUi(() =>
+                    {
+                        IsGameRunning = false;
+                        Notify(nameof(TotalPlaytimeText));
+                        Notify(nameof(LastSessionText));
+                        RefreshLogs();
+                        if (monitorError is not null)
+                        {
+                            ShowStatus(monitorError.Message, "Error");
+                        }
+                        else if (exitCode.HasValue)
+                        {
+                            ShowStatus($"{Loc.Get("MsgGameExited")}: {exitCode.Value}", exitCode.Value == 0 ? "Informational" : "Warning");
+                        }
+                    });
+                }
             });
         }
         catch (Exception ex)
         {
-            IsGameRunning = false;
+            if (proc is not null && !monitorStarted)
+            {
+                Interlocked.CompareExchange(ref _gameProcess, null, proc);
+                try { proc.Dispose(); } catch { }
+            }
+            if (!monitorStarted)
+            {
+                _gameStartTime = null;
+                IsGameRunning = false;
+            }
             ShowStatus(ex.Message, "Error");
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _isLaunchingGame, 0);
         }
     }
 
@@ -969,13 +1042,22 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         try
         {
-            if (_gameProcess is { HasExited: false } p)
+            var p = _gameProcess;
+            if (p is { HasExited: false })
             {
                 if (!p.CloseMainWindow())
                 {
                     p.Kill(entireProcessTree: true);
                 }
             }
+        }
+        catch (ObjectDisposedException)
+        {
+            // Process exited and was disposed concurrently.
+        }
+        catch (InvalidOperationException)
+        {
+            // Process already exited.
         }
         catch (Exception ex)
         {
@@ -991,10 +1073,15 @@ public sealed class MainViewModel : INotifyPropertyChanged
             return;
         }
 
-        if (!await EnsureCoreAssetsBuiltAsync()) return;
+        if (Interlocked.Exchange(ref _isStartingCompile, 1) != 0) return;
 
+        Process? proc = null;
+        var monitorStarted = false;
         try
         {
+            if (!await EnsureCoreAssetsBuiltAsync()) return;
+            if (IsCompiling) return;
+
             var logDir = RuntimeLaunchBuilder.GetLogDirectory(Config);
             Directory.CreateDirectory(logDir);
             Directory.CreateDirectory(Config.Paths.DataDir);
@@ -1002,50 +1089,108 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
             var logPath = Path.Combine(logDir, "compile.log");
             var psi = RuntimeLaunchBuilder.BuildCompileStartInfo(Config);
-            var proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start compile process.");
-            _compileProcess = proc;
+            proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start compile process.");
+            var startedProc = proc;
+            _compileProcess = startedProc;
             CompileLogText = string.Empty;
             IsCompiling = true;
 
+            monitorStarted = true;
             await Task.Run(async () =>
             {
-                await using var logWriter = new StreamWriter(logPath, append: false, new UTF8Encoding(false)) { AutoFlush = true };
-                var sb = new StringBuilder();
-                var lockObj = new object();
-                void Append(string line)
+                int? code = null;
+                Exception? compileError = null;
+                try
                 {
-                    lock (lockObj)
+                    StreamWriter? logWriter = null;
+                    try
                     {
-                        sb.AppendLine(line);
-                        if (sb.Length > 24000)
-                        {
-                            sb.Remove(0, sb.Length - 18000);
-                        }
-                        var snapshot = sb.ToString();
-                        RunOnUi(() => CompileLogText = snapshot);
+                        logWriter = new StreamWriter(logPath, append: false, new UTF8Encoding(false)) { AutoFlush = true };
                     }
+                    catch (IOException ex)
+                    {
+                        compileError ??= ex;
+                    }
+
+                    var sb = new StringBuilder();
+                    var lockObj = new object();
+                    void Append(string line)
+                    {
+                        lock (lockObj)
+                        {
+                            sb.AppendLine(line);
+                            if (sb.Length > 24000)
+                            {
+                                sb.Remove(0, sb.Length - 18000);
+                            }
+                            var snapshot = sb.ToString();
+                            RunOnUi(() => CompileLogText = snapshot);
+                        }
+                    }
+
+                    await using (logWriter)
+                    {
+                        await Task.WhenAll(
+                            ProcessLogPump.PumpStreamsAsync(
+                                startedProc.StandardOutput,
+                                startedProc.StandardError,
+                                logWriter,
+                                Append,
+                                onWriteError: ex => compileError ??= ex),
+                            startedProc.WaitForExitAsync());
+                    }
+
+                    code = startedProc.ExitCode;
                 }
-
-                await Task.WhenAll(
-                    PumpStreamAsync(proc.StandardOutput, logWriter, Append),
-                    PumpStreamAsync(proc.StandardError, logWriter, Append),
-                    proc.WaitForExitAsync());
-
-                var code = proc.ExitCode;
-                _compileProcess = null;
-                RunOnUi(() =>
+                catch (Exception ex)
                 {
-                    IsCompiling = false;
-                    RefreshLogs();
-                    _ = RefreshSystemAsync();
-                    ShowStatus($"{Loc.Get("MsgCompileDone")}: {code}", code == 0 ? "Success" : "Warning");
-                });
+                    compileError ??= ex;
+                }
+                finally
+                {
+                    Interlocked.CompareExchange(ref _compileProcess, null, startedProc);
+                    try
+                    {
+                        startedProc.Dispose();
+                    }
+                    catch
+                    {
+                        // Ignore disposal errors during process cleanup.
+                    }
+
+                    RunOnUi(() =>
+                    {
+                        IsCompiling = false;
+                        RefreshLogs();
+                        _ = RefreshSystemAsync();
+                        if (compileError is not null)
+                        {
+                            ShowStatus(compileError.Message, "Error");
+                        }
+                        else if (code.HasValue)
+                        {
+                            ShowStatus($"{Loc.Get("MsgCompileDone")}: {code.Value}", code.Value == 0 ? "Success" : "Warning");
+                        }
+                    });
+                }
             });
         }
         catch (Exception ex)
         {
-            IsCompiling = false;
+            if (proc is not null && !monitorStarted)
+            {
+                Interlocked.CompareExchange(ref _compileProcess, null, proc);
+                try { proc.Dispose(); } catch { }
+            }
+            if (!monitorStarted)
+            {
+                IsCompiling = false;
+            }
             ShowStatus(ex.Message, "Error");
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _isStartingCompile, 0);
         }
     }
 
@@ -1053,10 +1198,19 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         try
         {
-            if (_compileProcess is { HasExited: false } p)
+            var p = _compileProcess;
+            if (p is { HasExited: false })
             {
                 p.Kill(entireProcessTree: true);
             }
+        }
+        catch (ObjectDisposedException)
+        {
+            // Process exited and was disposed concurrently.
+        }
+        catch (InvalidOperationException)
+        {
+            // Process already exited.
         }
         catch (Exception ex)
         {
@@ -1635,15 +1789,6 @@ public sealed class MainViewModel : INotifyPropertyChanged
         "none" => Loc.Get("ImpactNone"),
         _ => "-"
     };
-
-    private static async Task PumpStreamAsync(StreamReader reader, StreamWriter writer, Action<string>? onLine)
-    {
-        while (await reader.ReadLineAsync() is { } line)
-        {
-            await writer.WriteLineAsync(line);
-            onLine?.Invoke(line);
-        }
-    }
 
     private void RunOnUi(Action action)
     {

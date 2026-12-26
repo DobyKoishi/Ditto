@@ -19,7 +19,7 @@ use super::met::Met;
 use super::objects::Objects;
 use super::pace::Pace;
 use super::pack::Pack;
-use super::pipelines::{Pipelines, kept_here};
+use super::pipelines::{Pipelines, kept_here, stays_here};
 use super::prepare;
 use super::programs::Programs;
 use super::recorder::Renderer;
@@ -94,7 +94,8 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
     let (compiled, drawn, before) = kept(&device, graphics, folder.as_deref());
     let pack = Arc::new(Pack::open(&places.programs)?.with_others(std::env::var_os("LARP_PC_RENDER_SWAP").map(Into::into)));
     let most = std::env::var("LARP_PC_RENDER_PIPELINES").ok().and_then(|v| v.trim().parse().ok()).unwrap_or_else(kept_here);
-    let pipelines = Pipelines::with(&device, pack.clone(), PIPELINE_THREADS, compiled)?.at_most(most);
+    let stays = stays_here();
+    let pipelines = Pipelines::with(&device, pack.clone(), PIPELINE_THREADS, compiled)?.at_most(most).staying(stays);
     let space = Arc::new(Space::new(&device)?);
     let textures = Arc::new(Textures::new(&device)?);
     let tables = Arc::new(space.near(TABLES)?);
@@ -175,7 +176,10 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
     {
         let (r, own) = (r.clone(), prepare::own_list(places));
         let ahead = move || {
-            r.programs.ahead(&before);
+            let queued = r.programs.ahead(&before);
+            if queued > 0 {
+                tracing::info!("PC renderer: queued {queued} of {} previously drawn pipelines for startup pre-warm (limit {most}, stays {stays}s)", before.len());
+            }
             match driver::wake(&device) {
                 Ok(took) => tracing::info!("PC renderer: the driver's compiler is awake after {:.0} ms", took.as_secs_f64() * 1000.0),
                 Err(why) => tracing::warn!(why, "PC renderer: the driver's compiler was not woken"),

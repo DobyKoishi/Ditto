@@ -70,16 +70,23 @@ pub fn install() {
         Ok(_) => _ = THREAD.set(say),
         Err(e) => tracing::warn!("panels: there are none: {e}"),
     }
-    let begins = std::env::var("LARP_PERF_OVERLAY").unwrap_or_default();
-    let figures = match begins.trim().to_ascii_lowercase().as_str() {
-        "" | "0" | "off" => 0,
-        "mini" | "small" | "simple" => 1,
-        _ => 2,
+    let figures = match std::env::var("LARP_PERF_OVERLAY") {
+        Ok(begins) if !begins.trim().is_empty() => match begins.trim().to_ascii_lowercase().as_str() {
+            "0" | "off" => 0,
+            "mini" | "small" | "simple" => 1,
+            _ => 2,
+        },
+        _ => settings::perf_overlay(),
     };
     FIGURES.store(figures, Relaxed);
     if figures > 0 {
         tell(Event::Changed);
     }
+}
+
+pub(crate) fn set_figures(mode: u8) {
+    FIGURES.store(mode.min(2), Relaxed);
+    tell(Event::Changed);
 }
 
 pub(crate) fn notify_toast() {

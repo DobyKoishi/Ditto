@@ -1,2 +1,2 @@
 # The converter's number and the digest of its source kept translations were settled for (src/revision.rs).
-1 f69f5694e91667331831a381376d5481581099ab6841333aa34358c4a329fca3
+2 b7bb9e084e30f2ef8e67364f55858e8cf7e4a05bcc68b794799f478372fb018c

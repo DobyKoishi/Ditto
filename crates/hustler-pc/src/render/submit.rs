@@ -153,6 +153,61 @@ struct Pair {
     since: Instant,
 }
 
+/// Operations emitted by [`CrossQueueBridge`] to preserve exact GPU execution order
+/// between graphics queue `0` and routed async compute queues `1..QUEUES`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BridgeOp {
+    /// Flush pending command lists on `queue`.
+    Flush(usize),
+    /// Signal the internal cross-queue bridge fence to `value` on `queue`.
+    SignalBridge { queue: usize, value: u64 },
+    /// Wait on the internal cross-queue bridge fence for `value` on `queue`.
+    WaitBridge { queue: usize, value: u64 },
+    /// Flush `queue`, signal `cards[queue].done` once to retire its compute pairs, and wait on
+    /// `cards[queue].done` from graphics queue `0` (eliminates a redundant C->G bridge signal).
+    FlushAndSyncToGraphics(usize),
+}
+
+/// Pure state machine coordinating cross-queue fence ordering when compute command lists
+/// submitted on the graphics queue (`0`) are routed onto compute queues (`1..QUEUES`).
+pub(crate) struct CrossQueueBridge {
+    next_fence: u64,
+    next_compute: usize,
+    active_compute: Option<usize>,
+}
+
+impl Default for CrossQueueBridge {
+    fn default() -> Self {
+        Self { next_fence: 1, next_compute: 1, active_compute: None }
+    }
+}
+
+impl CrossQueueBridge {
+    /// Routes a compute command list arriving on graphics queue `0` to a compute queue (`1..QUEUES`).
+    /// Consecutive compute lists coalesce onto the same active compute queue without extra fences.
+    pub(crate) fn on_compute_list(&mut self, ops: &mut Vec<BridgeOp>) -> usize {
+        if let Some(cq) = self.active_compute {
+            return cq;
+        }
+        let cq = self.next_compute;
+        self.next_compute = if cq + 1 < QUEUES { cq + 1 } else { 1 };
+        let value = self.next_fence;
+        self.next_fence += 1;
+        ops.push(BridgeOp::Flush(0));
+        ops.push(BridgeOp::SignalBridge { queue: 0, value });
+        ops.push(BridgeOp::WaitBridge { queue: cq, value });
+        self.active_compute = Some(cq);
+        cq
+    }
+
+    /// Synchronizes any active routed compute queue back to graphics queue `0` before subsequent
+    /// graphics lists, waits, writes, submission boundaries, or batch signals.
+    pub(crate) fn sync_to_graphics(&mut self, ops: &mut Vec<BridgeOp>) {
+        let Some(cq) = self.active_compute.take() else { return };
+        ops.push(BridgeOp::FlushAndSyncToGraphics(cq));
+    }
+}
+
 /// What goes out with the next call, and what is told of with the next signal.
 #[derive(Default)]
 struct Going {
@@ -160,6 +215,8 @@ struct Going {
     ran: Vec<(usize, Vec<u64>)>,
     notes: Vec<(u64, u32)>,
     signalled: u64,
+    bridge: CrossQueueBridge,
+    bridge_ops: Vec<BridgeOp>,
 }
 
 /// What happens when a queue has come to signal `n`.
@@ -168,8 +225,7 @@ struct Landing {
     /// The pairs that are free again, and what was in them ([`Open::marks`]).
     ran: Vec<(usize, Vec<u64>)>,
     notes: Vec<(u64, u32)>,
-    word: Arc<Word>,
-    value: u64,
+    word: Option<(Arc<Word>, u64)>,
 }
 
 /// One of the card's queues.
@@ -213,6 +269,7 @@ pub(crate) struct Submission {
     /// Whether there are more of the first kind since [`Self::make_ready`] looked.
     more: (Mutex<bool>, Condvar),
     cards: [Card; QUEUES],
+    bridge_fence: ID3D12Fence,
     signals: Signals,
     pub(crate) counts: Counts,
 }
@@ -230,8 +287,11 @@ impl Submission {
             // SAFETY: a plain creation.
             card(unsafe { device.CreateCommandQueue(&desc) }.map_err(err("a queue for dispatches"))?, 1)
         };
+        // SAFETY: a plain creation.
+        let bridge_fence = unsafe { device.CreateFence(0, D3D12_FENCE_FLAG_NONE) }.map_err(err("a fence between queues"))?;
         Ok(Submission {
             cards: [card(graphics, 0)?, compute()?, compute()?, compute()?, compute()?],
+            bridge_fence,
             device: device.cast().map_err(err("a device that waits for several fences"))?,
             mapper,
             pairs: Mutex::default(),
@@ -248,6 +308,63 @@ impl Submission {
         &self.cards[which].queue
     }
 
+    /// Executes cross-queue bridge operations emitted for graphics queue `0`.
+    /// Lock ordering is strictly `cards[0].going` -> `cards[cq].going` (`cq > 0`).
+    fn run_bridge_ops(&self, g0: &mut Going) {
+        let mut ops = std::mem::take(&mut g0.bridge_ops);
+        for op in ops.drain(..) {
+            match op {
+                BridgeOp::Flush(0) => self.flush(0, g0),
+                BridgeOp::Flush(cq) => self.flush(cq, &mut lock(&self.cards[cq].going)),
+                BridgeOp::FlushAndSyncToGraphics(cq) => self.flush_and_sync_to_graphics(cq),
+                BridgeOp::SignalBridge { queue, value } => {
+                    // SAFETY: `bridge_fence` lives as long as `self`.
+                    let _ = unsafe { self.cards[queue].queue.Signal(&self.bridge_fence, value) };
+                }
+                BridgeOp::WaitBridge { queue, value } => {
+                    // SAFETY: `bridge_fence` lives as long as `self`.
+                    let _ = unsafe { self.cards[queue].queue.Wait(&self.bridge_fence, value) };
+                }
+            }
+        }
+        g0.bridge_ops = ops;
+    }
+
+    /// Synchronizes any active routed compute queue back to graphics queue `0`.
+    fn sync_graphics_bridge(&self, g0: &mut Going) {
+        let mut ops = std::mem::take(&mut g0.bridge_ops);
+        ops.clear();
+        g0.bridge.sync_to_graphics(&mut ops);
+        g0.bridge_ops = ops;
+        if !g0.bridge_ops.is_empty() {
+            self.run_bridge_ops(g0);
+        }
+    }
+
+    /// Flushes a routed compute queue, retires its pairs with a single signal on `cards[cq].done`,
+    /// and synchronizes graphics queue `0` onto that same fence value.
+    fn flush_and_sync_to_graphics(&self, cq: usize) {
+        let card = &self.cards[cq];
+        let wait_value = {
+            let mut cg = lock(&card.going);
+            self.flush(cq, &mut cg);
+            if !cg.ran.is_empty() || !cg.notes.is_empty() {
+                cg.signalled += 1;
+                let n = cg.signalled;
+                let (ran, notes) = (std::mem::take(&mut cg.ran), std::mem::take(&mut cg.notes));
+                lock(&card.landing).push_back(Landing { n, ran, notes, word: None });
+                self.counts.signals.fetch_add(1, Relaxed);
+                // SAFETY: the queue's own fence.
+                let _ = unsafe { card.queue.Signal(&card.done, n) };
+            }
+            cg.signalled
+        };
+        if wait_value != 0 {
+            // SAFETY: `card.done` lives as long as `self`.
+            let _ = unsafe { self.cards[0].queue.Wait(&card.done, wait_value) };
+        }
+    }
+
     /// The engine's queue `which` is given a list with this in it. (It may stay here until [`Self::sent`].)
     pub(crate) fn go(&self, which: usize, orders: Vec<Order>) {
         let card = &self.cards[which];
@@ -262,21 +379,47 @@ impl Submission {
                     };
                     match open.list.cast::<ID3D12CommandList>() {
                         Ok(list) if kind == card.kind => {
+                            if which == 0 {
+                                self.sync_graphics_bridge(&mut g);
+                            }
                             super::listing::ran(open.name, which);
                             labels::went("run", which, open.name, 0);
                             g.group.push(Some(list));
                             g.ran.push((open.number, open.marks));
                             self.counts.ran[which].fetch_add(1, Relaxed);
                         }
+                        Ok(list) if which == 0 && kind == 1 => {
+                            let mut ops = std::mem::take(&mut g.bridge_ops);
+                            ops.clear();
+                            let cq = g.bridge.on_compute_list(&mut ops);
+                            g.bridge_ops = ops;
+                            if !g.bridge_ops.is_empty() {
+                                self.run_bridge_ops(&mut g);
+                            }
+                            super::listing::ran(open.name, cq);
+                            labels::went("run", cq, open.name, 0);
+                            {
+                                let mut cg = lock(&self.cards[cq].going);
+                                cg.group.push(Some(list));
+                                cg.ran.push((open.number, open.marks));
+                            }
+                            self.counts.ran[cq].fetch_add(1, Relaxed);
+                        }
                         _ => self.lost(open, &self.counts.wrong),
                     }
                 }
                 Order::Wait { address, value } => {
+                    if which == 0 {
+                        self.sync_graphics_bridge(&mut g);
+                    }
                     self.flush(which, &mut g);
                     labels::went("waits", which, address, value);
                     self.signals.wait(&card.queue, address, value);
                 }
                 Order::Write { address, value } => {
+                    if which == 0 {
+                        self.sync_graphics_bridge(&mut g);
+                    }
                     self.flush(which, &mut g);
                     labels::went("writes", which, address, value);
                     self.signals.write(&card.queue, address, value);
@@ -288,7 +431,11 @@ impl Submission {
 
     /// That was all of a call of the engine's: it goes out.
     pub(crate) fn sent(&self, which: usize) {
-        self.flush(which, &mut lock(&self.cards[which].going));
+        let mut g = lock(&self.cards[which].going);
+        if which == 0 {
+            self.sync_graphics_bridge(&mut g);
+        }
+        self.flush(which, &mut g);
     }
 
     fn flush(&self, which: usize, g: &mut Going) {
@@ -312,12 +459,15 @@ impl Submission {
     pub(crate) fn signal(&self, which: usize, word: &Arc<Word>, value: u64) {
         let card = &self.cards[which];
         let mut g = lock(&card.going);
+        if which == 0 {
+            self.sync_graphics_bridge(&mut g);
+        }
         self.flush(which, &mut g);
         g.signalled += 1;
         let n = g.signalled;
         labels::went("ends", which, word.address(), value);
         let (ran, notes) = (std::mem::take(&mut g.ran), std::mem::take(&mut g.notes));
-        lock(&card.landing).push_back(Landing { n, ran, notes, word: word.clone(), value });
+        lock(&card.landing).push_back(Landing { n, ran, notes, word: Some((word.clone(), value)) });
         self.counts.signals.fetch_add(1, Relaxed);
         // SAFETY: the queue's own fence. (If it fails the device is gone, and the next call says it.)
         let _ = unsafe { card.queue.Signal(&card.done, n) };
@@ -356,8 +506,10 @@ impl Submission {
                         unsafe { AtomicU32::from_ptr(address as *mut u32) }.store(value, Release);
                     }
                 }
-                labels::went("through", card.kind, l.word.address(), l.value);
-                l.word.reached(l.value);
+                if let Some((word, value)) = &l.word {
+                    labels::went("through", card.kind, word.address(), *value);
+                    word.reached(*value);
+                }
             }
         }
         done
@@ -761,3 +913,75 @@ impl Signals {
 #[cfg(test)]
 #[path = "submit_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod async_compute_tests {
+    use super::*;
+
+    #[test]
+    fn pure_graphics_emits_no_bridge_sync() {
+        let mut bridge = CrossQueueBridge::default();
+        let mut ops = Vec::new();
+        bridge.sync_to_graphics(&mut ops);
+        bridge.sync_to_graphics(&mut ops);
+        assert!(ops.is_empty());
+    }
+
+    #[test]
+    fn graphics_compute_graphics_emits_exact_fence_ordering_and_coalesces_compute() {
+        let mut bridge = CrossQueueBridge::default();
+        let mut ops = Vec::new();
+
+        // First compute list transitions graphics -> compute queue 1 with fence 1.
+        assert_eq!(bridge.on_compute_list(&mut ops), 1);
+        assert_eq!(
+            ops,
+            vec![
+                BridgeOp::Flush(0),
+                BridgeOp::SignalBridge { queue: 0, value: 1 },
+                BridgeOp::WaitBridge { queue: 1, value: 1 },
+            ]
+        );
+        ops.clear();
+
+        // Consecutive compute lists coalesce onto compute queue 1 with zero extra fences.
+        assert_eq!(bridge.on_compute_list(&mut ops), 1);
+        assert_eq!(bridge.on_compute_list(&mut ops), 1);
+        assert!(ops.is_empty());
+
+        // Switching back to graphics flushes + retires + syncs compute queue 1 with a single done fence.
+        bridge.sync_to_graphics(&mut ops);
+        assert_eq!(ops, vec![BridgeOp::FlushAndSyncToGraphics(1)]);
+        ops.clear();
+
+        // Idempotent once synced back to graphics.
+        bridge.sync_to_graphics(&mut ops);
+        assert!(ops.is_empty());
+    }
+
+    #[test]
+    fn separate_compute_batches_round_robin_all_four_compute_queues_with_monotonic_fences() {
+        let mut bridge = CrossQueueBridge::default();
+        let mut ops = Vec::new();
+        let mut expected_fence = 1u64;
+
+        for expected_cq in [1usize, 2, 3, 4, 1, 2] {
+            ops.clear();
+            let cq = bridge.on_compute_list(&mut ops);
+            assert_eq!(cq, expected_cq);
+            assert_eq!(
+                ops,
+                vec![
+                    BridgeOp::Flush(0),
+                    BridgeOp::SignalBridge { queue: 0, value: expected_fence },
+                    BridgeOp::WaitBridge { queue: expected_cq, value: expected_fence },
+                ]
+            );
+            expected_fence += 1;
+
+            ops.clear();
+            bridge.sync_to_graphics(&mut ops);
+            assert_eq!(ops, vec![BridgeOp::FlushAndSyncToGraphics(expected_cq)]);
+        }
+    }
+}

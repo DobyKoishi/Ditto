@@ -106,15 +106,22 @@ impl Recorder {
     pub(crate) unsafe fn make_small(&mut self, from: &[u64], to: &[u64]) {
         // SAFETY: the caller's, all the way down.
         unsafe {
-            if from.is_empty() || !self.shared().rays.on() || !self.begin() {
+            if from.is_empty() || !self.shared().rays.on() {
+                return;
+            }
+            let want_compute = self.prepare_compute_list(ComputeWork::Compact, false);
+            if !self.begin_as(want_compute) {
                 return;
             }
             self.barriers();
+            if self.open.is_none() && !self.begin_as(false) {
+                return;
+            }
             let r = self.shared();
             let list = self.list();
             self.mark(clock::STRUCTURES, || "structures for rays".into());
             self.tracker.memory();
-            self.tracker.emit(&list);
+            self.emit_barriers(&list);
             for (&from, &to) in from.iter().zip(to) {
                 let (Some((_, Some(source))), Some((room, _))) = (r.rays.at(from), r.rays.at(to)) else {
                     r.why("a structure to be made smaller that was never built, or has no memory of ours");
@@ -152,10 +159,17 @@ impl Recorder {
     unsafe fn structures(&mut self, jobs: &[Job]) {
         // SAFETY: the caller's, all the way down.
         unsafe {
-            if jobs.is_empty() || !self.shared().rays.on() || !self.begin() {
+            if jobs.is_empty() || !self.shared().rays.on() {
+                return;
+            }
+            let want_compute = self.prepare_compute_list(ComputeWork::Structures, false);
+            if !self.begin_as(want_compute) {
                 return;
             }
             self.barriers();
+            if self.open.is_none() && !self.begin_as(false) {
+                return;
+            }
             let r = self.shared();
             let mut batch = Batch::default();
             for job in jobs {
@@ -200,7 +214,7 @@ impl Recorder {
             self.barriers();
             let (list, r) = (self.list(), self.shared());
             self.tracker.memory();
-            self.tracker.emit(&list);
+            self.emit_barriers(&list);
             for (end, buffer, bytes) in r.rays.all() {
                 listing::keep(&list, &r.device, end.into(), buffer, 0, bytes);
             }
@@ -428,7 +442,7 @@ impl Recorder {
         let list = self.list();
         self.mark(clock::STRUCTURES, || "structures for rays".into());
         self.tracker.memory();
-        self.tracker.emit(&list);
+        self.emit_barriers(&list);
         // SAFETY: the caller's list; buffers that live as long as it runs; programs of ours, whose root signature has these parameters.
         unsafe {
             let run = |runs: &[Run]| {

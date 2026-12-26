@@ -83,6 +83,7 @@ struct State {
     pass: Pass,
     air: Air,
     chain: Option<Chain>,
+    composer: Option<Composer>,
     /// The window is gone, and the run ends.
     lost: bool,
     shown: u64,
@@ -112,6 +113,7 @@ impl Screen {
             pass: Pass::new(device)?,
             air: Air::new(device)?,
             chain: None,
+            composer: None,
             lost: false,
             shown: 0,
             covered: 0,
@@ -202,12 +204,16 @@ impl State {
         // (More than one over the picture never comes.)
         let over = planes.iter().enumerate().find(|&(i, _)| i != under).map(|(_, p)| texture(p).map(|(t, f)| (t, f, p.colours == BRIGHT))).transpose()?;
         let size = [picture.title.width as u32, picture.title.height];
-        let window = match &self.chain {
-            Some(chain) => chain.window,
+        let (window, present) = match &self.chain {
+            Some(chain) => {
+                let window = chain.window;
+                (window, aspect_fit(size, window::client_size(window)))
+            }
             None => {
                 let window = (self.window)(size).ok_or("there is no window")?;
-                self.chain = Some(Chain::new(&self.device, &self.queue, window, size, shows)?);
-                window
+                let present = aspect_fit(size, window::client_size(window));
+                self.chain = Some(Chain::new(&self.device, &self.queue, window, present.swap_size, size, shows)?);
+                (window, present)
             }
         };
         if !window::lives(window) {
@@ -216,9 +222,19 @@ impl State {
             return Ok(());
         }
         let chain = self.chain.as_mut().ok_or("there is no window")?;
-        if (chain.size, chain.format) != (size, shows) {
+        let need_resize = (chain.size, chain.format) != (present.swap_size, shows);
+        let composer_ok = self.composer.as_ref().is_some_and(|c| c.size == size && c.format == shows);
+        let composer_changes = if present.letterboxed { !composer_ok } else { self.composer.is_some() };
+        if need_resize || composer_changes {
             self.air.settle(&self.queue)?;
-            chain.change(&self.device, size, shows)?;
+            if need_resize {
+                chain.change(&self.device, present.swap_size, size, shows)?;
+            }
+            if !present.letterboxed {
+                self.composer = None;
+            } else if !composer_ok {
+                self.composer = Some(Composer::new(&self.device, size, shows)?);
+            }
         }
         let n = self.air.open(&self.device)?;
         let flight = &mut self.air.all[n];
@@ -227,40 +243,76 @@ impl State {
         let turn = unsafe { chain.swap.GetCurrentBackBufferIndex() } as usize;
         let (buffer, view) = &chain.targets[turn];
         let panes = (self.over)(size);
-        // SAFETY: an open list of ours; the buffer, the pictures (kept with the list) and the panels' sheets live until it has run.
+        // SAFETY: an open list of ours; the buffer, the composer, the pictures (kept with the list) and the panels' sheets live until it has run.
         let read = unsafe {
             crate::streamline::tag_hudless(&list, &picture.resource, size);
-            barrier(&list, buffer, Use::Shown, Use::Target);
             let laid = Laid {
                 under: Part { texture: &picture.resource, format, bright: planes[under].colours == BRIGHT },
                 over: over.as_ref().map(|(t, f, bright)| Part { texture: &t.resource, format: *f, bright: *bright }),
                 white: chain.white,
             };
-            self.pass.draw(&self.device, &list, n as u32, *view, size, shows, &laid)?;
-            let mut now = Use::Target;
-            let read = if self.shots.wants(frame) {
-                barrier(&list, buffer, now, Use::CopiedFrom);
-                now = Use::CopiedFrom;
-                Some(read_back(&self.device, &list, buffer)?)
-            } else {
-                None
-            };
-            if !panes.is_empty() {
-                if matches!(now, Use::CopiedFrom) {
-                    barrier(&list, buffer, now, Use::Target);
-                    now = Use::Target;
-                }
-                for pane in &panes {
-                    let sheet = Sheet::of(&mut self.sheets, &self.device, pane, self.air.fence.GetCompletedValue());
-                    let laid = sheet.and_then(|at| self.pass.lay(&self.device, &list, shows, pane, at, chain.white));
-                    // (The picture is shown without it, then.)
-                    if let Err(why) = laid {
-                        note(&mut self.whys, format!("a panel: {why}"));
+            if let Some(composer) = self.composer.as_ref() {
+                self.pass.draw(&self.device, &list, n as u32, composer.view, size, shows, &laid)?;
+                let mut now = Use::Target;
+                let read = if self.shots.wants(frame) {
+                    barrier(&list, &composer.resource, now, Use::CopiedFrom);
+                    now = Use::CopiedFrom;
+                    Some(read_back(&self.device, &list, &composer.resource)?)
+                } else {
+                    None
+                };
+                if !panes.is_empty() {
+                    if matches!(now, Use::CopiedFrom) {
+                        barrier(&list, &composer.resource, now, Use::Target);
+                        now = Use::Target;
+                    }
+                    for pane in &panes {
+                        let sheet = Sheet::of(&mut self.sheets, &self.device, pane, self.air.fence.GetCompletedValue());
+                        let laid = sheet.and_then(|at| self.pass.lay(&self.device, &list, shows, pane, at, chain.white));
+                        // (The picture is shown without it, then.)
+                        if let Err(why) = laid {
+                            note(&mut self.whys, format!("a panel: {why}"));
+                        }
                     }
                 }
+                barrier(&list, buffer, Use::Shown, Use::Target);
+                list.ClearRenderTargetView(*view, &[0.0, 0.0, 0.0, 1.0], None);
+                barrier(&list, buffer, Use::Target, Use::CopiedTo);
+                if matches!(now, Use::Target) {
+                    barrier(&list, &composer.resource, now, Use::CopiedFrom);
+                }
+                copy_region(&list, &composer.resource, buffer, present.offset);
+                barrier(&list, &composer.resource, Use::CopiedFrom, Use::Target);
+                barrier(&list, buffer, Use::CopiedTo, Use::Shown);
+                read
+            } else {
+                barrier(&list, buffer, Use::Shown, Use::Target);
+                self.pass.draw(&self.device, &list, n as u32, *view, size, shows, &laid)?;
+                let mut now = Use::Target;
+                let read = if self.shots.wants(frame) {
+                    barrier(&list, buffer, now, Use::CopiedFrom);
+                    now = Use::CopiedFrom;
+                    Some(read_back(&self.device, &list, buffer)?)
+                } else {
+                    None
+                };
+                if !panes.is_empty() {
+                    if matches!(now, Use::CopiedFrom) {
+                        barrier(&list, buffer, now, Use::Target);
+                        now = Use::Target;
+                    }
+                    for pane in &panes {
+                        let sheet = Sheet::of(&mut self.sheets, &self.device, pane, self.air.fence.GetCompletedValue());
+                        let laid = sheet.and_then(|at| self.pass.lay(&self.device, &list, shows, pane, at, chain.white));
+                        // (The picture is shown without it, then.)
+                        if let Err(why) = laid {
+                            note(&mut self.whys, format!("a panel: {why}"));
+                        }
+                    }
+                }
+                barrier(&list, buffer, now, Use::Shown);
+                read
             }
-            barrier(&list, buffer, now, Use::Shown);
-            read
         };
         flight.pictures.push(picture);
         self.covered += u64::from(over.is_some());
@@ -294,6 +346,7 @@ enum Use {
     Shown,
     Target,
     CopiedFrom,
+    CopiedTo,
 }
 
 impl Use {
@@ -302,7 +355,146 @@ impl Use {
             Use::Shown => (D3D12_BARRIER_SYNC_NONE, D3D12_BARRIER_ACCESS_NO_ACCESS, D3D12_BARRIER_LAYOUT_PRESENT),
             Use::Target => (D3D12_BARRIER_SYNC_RENDER_TARGET, D3D12_BARRIER_ACCESS_RENDER_TARGET, D3D12_BARRIER_LAYOUT_RENDER_TARGET),
             Use::CopiedFrom => (D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_COPY_SOURCE, D3D12_BARRIER_LAYOUT_COPY_SOURCE),
+            Use::CopiedTo => (D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_COPY_DEST, D3D12_BARRIER_LAYOUT_COPY_DEST),
         }
+    }
+}
+
+/// Copies the full `src` texture into `dst` at pixel offset `offset`.
+///
+/// # Safety
+/// An open list; `src` is in `Use::CopiedFrom`, `dst` is in `Use::CopiedTo`, `offset + src.size <= dst.size`,
+/// and both resources live until the list has run.
+unsafe fn copy_region(list: &ID3D12GraphicsCommandList7, src: &ID3D12Resource, dst: &ID3D12Resource, [x, y]: [u32; 2]) {
+    let place = |r: &ID3D12Resource| D3D12_TEXTURE_COPY_LOCATION {
+        // SAFETY: a borrowed pointer `CopyTextureRegion` never releases.
+        pResource: unsafe { std::mem::transmute_copy(r) },
+        Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+    };
+    let from = place(src);
+    let into = place(dst);
+    // SAFETY: the caller's.
+    unsafe { list.CopyTextureRegion(&into, x, y, 0, &from, None) };
+}
+
+/// Persistent offscreen target used to composite a picture at 1:1 pixels before copying it centered
+/// into an aspect-matched (letterboxed or pillarboxed) swap chain buffer.
+struct Composer {
+    resource: ID3D12Resource,
+    _views: ID3D12DescriptorHeap,
+    view: D3D12_CPU_DESCRIPTOR_HANDLE,
+    size: [u32; 2],
+    format: DXGI_FORMAT,
+}
+
+impl Composer {
+    fn new(device: &ID3D12Device, size: [u32; 2], format: DXGI_FORMAT) -> Result<Composer, String> {
+        let desc = D3D12_RESOURCE_DESC1 {
+            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+            Width: u64::from(size[0]),
+            Height: size[1],
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            Format: format,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+            ..Default::default()
+        };
+        let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
+        // SAFETY: plain D3D12 resource and single-slot RTV heap creation on a live device.
+        unsafe {
+            let device10: ID3D12Device10 = device.cast().map_err(err("a device for aspect-fit presentation"))?;
+            let mut resource: Option<ID3D12Resource> = None;
+            device10
+                .CreateCommittedResource3(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_BARRIER_LAYOUT_RENDER_TARGET, None, None, None, &mut resource)
+                .map_err(err("an aspect-fit composition target"))?;
+            let resource = resource.ok_or("no aspect-fit composition target")?;
+            let rtv_heap = D3D12_DESCRIPTOR_HEAP_DESC { Type: D3D12_DESCRIPTOR_HEAP_TYPE_RTV, NumDescriptors: 1, ..Default::default() };
+            let views: ID3D12DescriptorHeap = device.CreateDescriptorHeap(&rtv_heap).map_err(err("a view for aspect-fit composition"))?;
+            let view = views.GetCPUDescriptorHandleForHeapStart();
+            let rtv_desc = D3D12_RENDER_TARGET_VIEW_DESC { Format: format, ViewDimension: D3D12_RTV_DIMENSION_TEXTURE2D, ..Default::default() };
+            device.CreateRenderTargetView(&resource, Some(&rtv_desc), view);
+            Ok(Composer { resource, _views: views, view, size, format })
+        }
+    }
+}
+
+/// Maximum D3D12 Texture2D dimension (`D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION`).
+const MAX_SWAP_DIM: u32 = 16384;
+
+/// How a picture of `picture` dimensions is placed into the swap chain to preserve its aspect ratio
+/// inside a window whose client area may have a different aspect ratio (since `DXGI_SCALING_ASPECT_RATIO_STRETCH`
+/// is invalid for `CreateSwapChainForHwnd`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Presentation {
+    /// Swap chain buffer dimensions: equals `picture` when aspect ratios match (1:1 fast path),
+    /// or expanded along one axis to match the window's aspect ratio with black bars on that axis.
+    swap_size: [u32; 2],
+    /// Pixel offset `(x, y)` where `picture` is placed inside `swap_size`.
+    offset: [u32; 2],
+    /// True when `swap_size != picture` (letterbox or pillarbox bars are needed).
+    letterboxed: bool,
+}
+
+/// Computes the aspect-ratio-preserving viewport `[x, y, width, height]` of `picture` inside `client`.
+fn viewport_in_client(picture: [u32; 2], client: [u32; 2]) -> [u32; 4] {
+    let [pw, ph] = picture.map(u64::from);
+    let [cw, ch] = client.map(u64::from);
+    if pw == 0 || ph == 0 || cw == 0 || ch == 0 {
+        return [0, 0, client[0], client[1]];
+    }
+    let lhs = pw * ch;
+    let rhs = ph * cw;
+    if lhs < rhs {
+        // Picture is narrower/taller than client (e.g. 16:10 on 16:9): pillarbox.
+        let fitted_w = ((ch * pw + ph / 2) / ph).clamp(1, cw) as u32;
+        let x = (client[0] - fitted_w) / 2;
+        [x, 0, fitted_w, client[1]]
+    } else if lhs > rhs {
+        // Picture is wider/shorter than client (e.g. 16:9 on 16:10, or 21:9 on 16:9): letterbox.
+        let fitted_h = ((cw * ph + pw / 2) / pw).clamp(1, ch) as u32;
+        let y = (client[1] - fitted_h) / 2;
+        [0, y, client[0], fitted_h]
+    } else {
+        [0, 0, client[0], client[1]]
+    }
+}
+
+/// Computes swap chain dimensions and picture placement offset so that DXGI's `DXGI_SCALING_STRETCH`
+/// scales the swap chain uniformly into `client` without distorting `picture`'s aspect ratio.
+fn aspect_fit(picture: [u32; 2], client: Option<[u32; 2]>) -> Presentation {
+    let direct = Presentation { swap_size: picture, offset: [0, 0], letterboxed: false };
+    let Some(client) = client else { return direct };
+    let [pw, ph] = picture.map(u64::from);
+    let [cw, ch] = client.map(u64::from);
+    if pw == 0 || ph == 0 || cw == 0 || ch == 0 {
+        return direct;
+    }
+    // Treat aspect ratios whose fitted rect already covers the client (within 1 px rounding from
+    // windowed sizing) as matching, keeping the zero-overhead 1:1 presentation path.
+    let [_, _, vw, vh] = viewport_in_client(picture, client);
+    if vw >= client[0].saturating_sub(1) && vh >= client[1].saturating_sub(1) {
+        return direct;
+    }
+    let lhs = pw * ch;
+    let rhs = ph * cw;
+    if lhs < rhs {
+        // Pillarbox: keep picture height, expand swap chain width to match window aspect.
+        let swap_w = ((ph * cw + ch / 2) / ch).clamp(pw, u64::from(MAX_SWAP_DIM)) as u32;
+        if swap_w <= picture[0] {
+            return direct;
+        }
+        let offset_x = (swap_w - picture[0]) / 2;
+        Presentation { swap_size: [swap_w, picture[1]], offset: [offset_x, 0], letterboxed: true }
+    } else {
+        // Letterbox: keep picture width, expand swap chain height to match window aspect.
+        let swap_h = ((pw * ch + cw / 2) / cw).clamp(ph, u64::from(MAX_SWAP_DIM)) as u32;
+        if swap_h <= picture[1] {
+            return direct;
+        }
+        let offset_y = (swap_h - picture[1]) / 2;
+        Presentation { swap_size: [picture[0], swap_h], offset: [0, offset_y], letterboxed: true }
     }
 }
 
@@ -569,7 +761,7 @@ struct Chain {
 }
 
 impl Chain {
-    fn new(device: &ID3D12Device, queue: &ID3D12CommandQueue, window: usize, size: [u32; 2], format: DXGI_FORMAT) -> Result<Chain, String> {
+    fn new(device: &ID3D12Device, queue: &ID3D12CommandQueue, window: usize, size: [u32; 2], picture: [u32; 2], format: DXGI_FORMAT) -> Result<Chain, String> {
         let hwnd = HWND(window as *mut _);
         // SAFETY: plain creations for a window of this process.
         let mut chain = unsafe {
@@ -614,19 +806,20 @@ impl Chain {
             let views = device.CreateDescriptorHeap(&desc).map_err(err("views of a window's buffers"))?;
             Chain { swap, window, size, format, tears, views, targets: Vec::new(), white: 0.0 }
         };
-        chain.take(device)?;
+        chain.take(device, picture)?;
         tracing::info!(
-            "PC renderer: the window shows {}x{} of format {}{}",
+            "PC renderer: the window shows {}x{} of format {}{}{}",
             size[0],
             size[1],
             format.0,
+            if size != picture { format!(" (aspect-fit for {}x{})", picture[0], picture[1]) } else { String::new() },
             if chain.past_refresh() { ", not held by the screen's refresh" } else { "" }
         );
         Ok(chain)
     }
 
     /// The buffers as they are now.
-    fn take(&mut self, device: &ID3D12Device) -> Result<(), String> {
+    fn take(&mut self, device: &ID3D12Device, picture: [u32; 2]) -> Result<(), String> {
         // SAFETY: views of live buffers in a heap that has room for them.
         unsafe {
             let first = self.views.GetCPUDescriptorHandleForHeapStart().ptr;
@@ -649,19 +842,25 @@ impl Chain {
                 Err(why) => tracing::warn!("HDR: the window does not show it: {why}"),
             }
         }
-        window::shows(self.size);
+        window::shows(picture);
         Ok(())
     }
 
-    /// The engine's picture has another size or format. (The card is through with every present.)
-    fn change(&mut self, device: &ID3D12Device, size: [u32; 2], format: DXGI_FORMAT) -> Result<(), String> {
+    /// The engine's picture or window aspect has another size or format. (The card is through with every present.)
+    fn change(&mut self, device: &ID3D12Device, size: [u32; 2], picture: [u32; 2], format: DXGI_FORMAT) -> Result<(), String> {
         self.targets.clear();
         crate::streamline::resizing();
         // SAFETY: nobody has a buffer any more.
         unsafe { self.swap.ResizeBuffers(BUFFERS, size[0], size[1], format, flags(self.tears)) }.map_err(err("a window's buffers in another size"))?;
         (self.size, self.format) = (size, format);
-        self.take(device)?;
-        tracing::info!("PC renderer: the window shows {}x{} of format {} now", size[0], size[1], format.0);
+        self.take(device, picture)?;
+        tracing::info!(
+            "PC renderer: the window shows {}x{} of format {}{} now",
+            size[0],
+            size[1],
+            format.0,
+            if size != picture { format!(" (aspect-fit for {}x{})", picture[0], picture[1]) } else { String::new() }
+        );
         Ok(())
     }
 
@@ -1024,6 +1223,94 @@ fn dimmed(c: [f64; 3], white: f64) -> [f64; 3] {
     // BT.2020 to BT.709.
     const NARROW: [[f64; 3]; 3] = [[1.6604910, -0.5876411, -0.0728499], [-0.1245505, 1.1328999, -0.0083494], [-0.0181508, -0.1005789, 1.1187297]];
     NARROW.map(|row| (row.iter().zip(nits).map(|(m, n)| m * n).sum::<f64>() / white).clamp(0.0, 1.0).powf(1.0 / 2.2))
+}
+
+#[cfg(test)]
+mod aspect_tests {
+    use super::{MAX_SWAP_DIM, Presentation, aspect_fit, viewport_in_client};
+
+    #[test]
+    fn sixteen_ten_on_sixteen_nine_pillarboxes() {
+        // 3840x2400 (16:10) on 2560x1440 (16:9) borderless monitor.
+        let p = aspect_fit([3840, 2400], Some([2560, 1440]));
+        assert_eq!(p, Presentation { swap_size: [4267, 2400], offset: [213, 0], letterboxed: true });
+        assert_eq!(viewport_in_client([3840, 2400], [2560, 1440]), [128, 0, 2304, 1440]);
+
+        // 2560x1600 (16:10) on 2560x1440 (16:9).
+        let p = aspect_fit([2560, 1600], Some([2560, 1440]));
+        assert_eq!(p, Presentation { swap_size: [2844, 1600], offset: [142, 0], letterboxed: true });
+        assert_eq!(viewport_in_client([2560, 1600], [2560, 1440]), [128, 0, 2304, 1440]);
+
+        // 1920x1200 (16:10) on 1920x1080 (16:9).
+        let p = aspect_fit([1920, 1200], Some([1920, 1080]));
+        assert_eq!(p, Presentation { swap_size: [2133, 1200], offset: [106, 0], letterboxed: true });
+        assert_eq!(viewport_in_client([1920, 1200], [1920, 1080]), [96, 0, 1728, 1080]);
+    }
+
+    #[test]
+    fn sixteen_nine_on_sixteen_ten_letterboxes() {
+        // 1920x1080 (16:9) on 2560x1600 (16:10).
+        let p = aspect_fit([1920, 1080], Some([2560, 1600]));
+        assert_eq!(p, Presentation { swap_size: [1920, 1200], offset: [0, 60], letterboxed: true });
+        assert_eq!(viewport_in_client([1920, 1080], [2560, 1600]), [0, 80, 2560, 1440]);
+
+        // 2560x1440 (16:9) on 2560x1600 (16:10).
+        let p = aspect_fit([2560, 1440], Some([2560, 1600]));
+        assert_eq!(p, Presentation { swap_size: [2560, 1600], offset: [0, 80], letterboxed: true });
+
+        // 3840x2160 (16:9) on 1920x1200 (16:10).
+        let p = aspect_fit([3840, 2160], Some([1920, 1200]));
+        assert_eq!(p, Presentation { swap_size: [3840, 2400], offset: [0, 120], letterboxed: true });
+        assert_eq!(viewport_in_client([3840, 2160], [1920, 1200]), [0, 60, 1920, 1080]);
+    }
+
+    #[test]
+    fn matching_aspect_ratios_preserve_one_to_one_fast_path() {
+        for (picture, client) in [
+            ([3840, 2400], [2560, 1600]),
+            ([3840, 2400], [3840, 2400]),
+            ([1920, 1200], [1920, 1200]),
+            ([2560, 1440], [2560, 1440]),
+            ([3840, 2160], [2560, 1440]),
+            // Windowed mode rounded by `window::within([3840, 2160], [2560, 1400]) -> [2488, 1400]`.
+            ([3840, 2160], [2488, 1400]),
+        ] {
+            let p = aspect_fit(picture, Some(client));
+            assert_eq!(p, Presentation { swap_size: picture, offset: [0, 0], letterboxed: false }, "{picture:?} in {client:?}");
+        }
+    }
+
+    #[test]
+    fn ultrawide_and_edge_cases_stay_in_bounds() {
+        // 3440x1440 (21.5:9) on 2560x1440 (16:9) -> letterbox.
+        let p = aspect_fit([3440, 1440], Some([2560, 1440]));
+        assert_eq!(p, Presentation { swap_size: [3440, 1935], offset: [0, 247], letterboxed: true });
+
+        // 5120x1440 (32:9) on 2560x1440 (16:9) -> letterbox.
+        let p = aspect_fit([5120, 1440], Some([2560, 1440]));
+        assert_eq!(p, Presentation { swap_size: [5120, 2880], offset: [0, 720], letterboxed: true });
+
+        // 2560x1600 (16:10) on 3440x1440 (21.5:9) -> pillarbox.
+        let p = aspect_fit([2560, 1600], Some([3440, 1440]));
+        assert_eq!(p, Presentation { swap_size: [3822, 1600], offset: [631, 0], letterboxed: true });
+
+        // Missing or minimized (zero-sized) client falls back to 1:1.
+        assert_eq!(aspect_fit([3840, 2400], None), Presentation { swap_size: [3840, 2400], offset: [0, 0], letterboxed: false });
+        assert_eq!(aspect_fit([3840, 2400], Some([0, 0])), Presentation { swap_size: [3840, 2400], offset: [0, 0], letterboxed: false });
+        assert_eq!(aspect_fit([0, 0], Some([2560, 1440])), Presentation { swap_size: [0, 0], offset: [0, 0], letterboxed: false });
+
+        // Extreme skinny window clamps swap chain dimension to MAX_SWAP_DIM and keeps picture in bounds.
+        let p = aspect_fit([3840, 2400], Some([100, 2000]));
+        assert_eq!(p.swap_size, [3840, MAX_SWAP_DIM]);
+        assert!(p.offset[0] + 3840 <= p.swap_size[0] && p.offset[1] + 2400 <= p.swap_size[1]);
+        assert!(p.letterboxed);
+
+        // Extreme wide window clamps swap chain width to MAX_SWAP_DIM and keeps picture in bounds.
+        let p = aspect_fit([3840, 2400], Some([4000, 100]));
+        assert_eq!(p.swap_size, [MAX_SWAP_DIM, 2400]);
+        assert!(p.offset[0] + 3840 <= p.swap_size[0] && p.offset[1] + 2400 <= p.swap_size[1]);
+        assert!(p.letterboxed);
+    }
 }
 
 #[cfg(test)]

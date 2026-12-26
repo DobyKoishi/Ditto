@@ -26,7 +26,7 @@ public static class SettingCatalog
         new("dlss_preset", SettingSection.Picture, "upscaling", "set_dlss_preset", "desc_dlss_preset",
             ["M", "L", "K", "J", "E"], "M", SettingApplyTiming.Live, "low", "none", "none", "LARP_DLSS_PRESET"),
         new("upscaler_sharpener", SettingSection.Picture, "upscaling", "set_upscaler_sharpener", "desc_upscaler_sharpener",
-            ["default", "rcas", "cas", "nis"], "cas", SettingApplyTiming.Live, "none", "none", "none", "LARP_SHARPENER"),
+            ["default", "rcas", "cas"], "cas", SettingApplyTiming.Live, "none", "none", "none", "LARP_SHARPENER"),
         new("upscaler_sharpening", SettingSection.Picture, "upscaling", "set_upscaler_sharpening", "desc_upscaler_sharpening",
             ["default", "off", "0.1", "0.2", "0.25", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1"], "0.2", SettingApplyTiming.Live, "none", "none", "none", "LARP_SHARPENING"),
         new("taa", SettingSection.Picture, "upscaling", "set_taa", "desc_taa",
@@ -34,11 +34,9 @@ public static class SettingCatalog
         new("frame_generation", SettingSection.Picture, "upscaling", "set_frame_generation", "desc_frame_generation",
             ["default", "off", "2x", "3x", "4x"], "2x", SettingApplyTiming.Live, "high", "medium", "medium", "LARP_FRAME_GENERATION"),
         new("frame_generator", SettingSection.Picture, "upscaling", "set_frame_generator", "desc_frame_generator",
-            ["default", "dlss", "fsr", "xess", "skodar"], "dlss", SettingApplyTiming.Restart, "medium", "medium", "medium", "LARP_FRAME_GENERATOR"),
+            ["default", "dlss", "xess", "skodar"], "dlss", SettingApplyTiming.Restart, "medium", "medium", "medium", "LARP_FRAME_GENERATOR"),
         new("reflex", SettingSection.Picture, "upscaling", "set_reflex", "desc_reflex",
             ["default", "off", "on", "boost"], "on", SettingApplyTiming.Live, "none", "none", "high", "LARP_REFLEX"),
-        new("frame_warp", SettingSection.Picture, "upscaling", "set_frame_warp", "desc_frame_warp",
-            SwitchChoices, "on", SettingApplyTiming.Live, "low", "low", "high"),
 
         // Ray tracing and reflections
         new("ray_reconstruction", SettingSection.Picture, "rt", "set_ray_reconstruction", "desc_ray_reconstruction",
@@ -56,7 +54,7 @@ public static class SettingCatalog
         new("neural_rendering", SettingSection.Picture, "rt", "set_neural_rendering", "desc_neural_rendering",
             SwitchChoices, "off", SettingApplyTiming.Live, "high", "high", "low"),
         new("neural_rendering_scale", SettingSection.Picture, "rt", "set_neural_rendering_scale", "desc_neural_rendering_scale",
-            ["default", "25%", "50%", "75%", "100%"], "100%", SettingApplyTiming.Live, "medium", "medium", "none"),
+            ["default", "50%", "75%", "100%"], "100%", SettingApplyTiming.Live, "medium", "medium", "none"),
 
         // Textures and density
         new("texture_detail", SettingSection.Picture, "textures", "set_texture_detail", "desc_texture_detail",
@@ -85,8 +83,6 @@ public static class SettingCatalog
             SwitchChoices, "on", SettingApplyTiming.Live, "none", "none", "none", "LARP_HEAT_HAZE"),
         new("cutscene_bars", SettingSection.Picture, "effects", "set_cutscene_bars", "desc_cutscene_bars",
             SwitchChoices, "on", SettingApplyTiming.Live, "none", "none", "none", "LARP_CUTSCENE_BARS"),
-        new("color_filter", SettingSection.Picture, "effects", "set_color_filter", "desc_color_filter",
-            ["default", "0%", "25%", "50%", "75%", "100%"], "0%", SettingApplyTiming.Live, "none", "none", "none", "LARP_COLOR_FILTER"),
 
         // Display settings (edited on DisplayPage)
         new("resolution", SettingSection.Picture, "display", "set_resolution", "desc_resolution",
@@ -99,16 +95,12 @@ public static class SettingCatalog
             ["default", "20", "30", "40", "60", "120", "144", "240"], "60", SettingApplyTiming.Live, "none", "none", "medium", "LARP_FRAME_RATE"),
         new("gamma", SettingSection.Picture, "display", "set_gamma", "desc_gamma",
             ["default", "0", "5", "10", "12", "15", "18", "20", "25", "30"], "default", SettingApplyTiming.Live, "none", "none", "none"),
-        new("frame_pacing", SettingSection.Picture, "display", "set_frame_pacing", "desc_frame_pacing",
-            SwitchChoices, "on", SettingApplyTiming.Live, "low", "none", "low", "LARP_FRAME_PACING"),
         new("panel_scale", SettingSection.Picture, "display", "set_panel_scale", "desc_panel_scale",
             ["default", "50%", "75%", "100%", "125%", "150%", "200%", "250%"], "100%", SettingApplyTiming.Live, "none", "none", "none", "LARP_PANEL_SCALE"),
         new("panel_side", SettingSection.Picture, "display", "set_panel_side", "desc_panel_side",
             ["default", "left", "right"], "right", SettingApplyTiming.Live, "none", "none", "none", "LARP_HUD_SIDE"),
         new("perf_overlay", SettingSection.Picture, "display", "set_perf_overlay", "desc_perf_overlay",
             ["default", "off", "simple", "full"], "default", SettingApplyTiming.Live, "none", "none", "none", "LARP_PERF_OVERLAY"),
-        new("perf_alerts", SettingSection.Picture, "display", "set_perf_alerts", "desc_perf_alerts",
-            ["default", "auto", "always", "off"], "default", SettingApplyTiming.Live, "none", "none", "none"),
 
         // Gameplay camera (edited on ControlsPage)
         new("first_person", SettingSection.Picture, "controls", "set_first_person", "desc_first_person",

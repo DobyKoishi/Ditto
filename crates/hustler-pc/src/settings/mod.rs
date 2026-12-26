@@ -103,6 +103,12 @@ fn meant(of: &Setting, text: &str) -> Option<f64> {
             "borderless" | "borderless-fullscreen" | "borderless_fullscreen" | "fullscreen" | "exclusive" | "1" => Some(1.0),
             _ => None,
         },
+        Target::PerfOverlay => match word.as_str() {
+            "" | "0" | "off" => Some(0.0),
+            "mini" | "small" | "simple" => Some(1.0),
+            "1" | "2" | "on" | "full" => Some(2.0),
+            _ => None,
+        },
         _ => match (choice(of, text).flatten(), word.as_str()) {
             (Some(i), _) => Some(of.choices[i].value),
             (None, "off" | "false" | "no") => Some(0.0),
@@ -247,7 +253,7 @@ fn tell(o: &Opt) {
                 engine::request_reset();
             }
         }
-        Target::DlssPreset => crate::dlss::set_preset(value.map_or(5, |v| (v.round() as u32).clamp(1, 15))),
+        Target::DlssPreset => crate::dlss::set_preset(value.map_or(13, |v| (v.round() as u32).clamp(1, 15))),
         Target::Sharpening => crate::dlss::set_sharpening(value.unwrap_or(0.2)),
         Target::Sharpener => crate::dlss::set_sharpener(value.map_or(1, |v| v.round().clamp(0.0, 2.0) as u32)),
         Target::RayReconstruction => crate::dlss::set_ray_reconstruction(value == Some(1.0)),
@@ -263,6 +269,7 @@ fn tell(o: &Opt) {
         }
         Target::NeuralRendering => crate::dlss::set_neural_rendering(value == Some(1.0)),
         Target::NeuralRenderingScale => crate::dlss::set_neural_rendering_scale(value.unwrap_or(1.0) as f32),
+        Target::PerfOverlay => crate::panels::set_figures(value.map_or(0, |v| v.round().clamp(0.0, 2.0) as u8)),
         _ => {}
     }
 }
@@ -304,6 +311,10 @@ pub(crate) fn panel_left() -> bool {
 
 pub(crate) fn panel_scale() -> f32 {
     wanted(Target::PanelScale).map_or(1.0, |v| v.clamp(0.25, 4.0) as f32)
+}
+
+pub(crate) fn perf_overlay() -> u8 {
+    wanted(Target::PerfOverlay).map_or(0, |v| v.round().clamp(0.0, 2.0) as u8)
 }
 
 /// An option as a menu shows it.

@@ -14,9 +14,11 @@ pub(crate) mod gbuffer;
 mod mask_combine;
 mod ngx;
 mod nr;
+mod retire;
 mod rrdecode;
 pub(crate) mod rrhit;
 mod sharpen;
+mod specular_motion;
 
 pub(crate) use game::{
     function, pick, ready, render_scale, render_size, rr_active, rr_denoising,

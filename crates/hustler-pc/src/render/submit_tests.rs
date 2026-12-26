@@ -237,8 +237,8 @@ fn lists_are_used_again_when_their_batch_is_through() {
         b.until("a round", || done.now() == round);
     }
     assert_eq!(lock(&b.s.pairs).len(), 3, "the lists of the first round do for all");
-    // A list for dispatches does not go to the queue for graphics; one that is not to run is free again at once.
-    b.s.go(0, vec![b.copy(true, 0, 1)]);
+    // A list for graphics does not go to a compute queue; one that is not to run is free again at once.
+    b.s.go(1, vec![b.copy(false, 0, 1)]);
     b.s.forgotten(vec![b.copy(false, 0, 1), Order::Write { address: 0, value: 1 }]);
     b.s.waste(match b.copy(false, 0, 1) {
         Order::Run(o) => o,
@@ -252,8 +252,33 @@ fn lists_are_used_again_when_their_batch_is_through() {
     }
     let c = &b.s.counts;
     assert_eq!([&c.wrong, &c.stale, &c.nowhere].map(|c| c.load(Relaxed)), [1, 1, 1]);
-    assert_eq!(b.s.free.each_ref().map(|f| lock(f).len()), [3, 1]);
+    assert_eq!(b.s.free.each_ref().map(|f| lock(f).len()), [3, 0]);
     assert!(b.s.line().contains("12+0+0+0+0 run in 4+0+0+0+0 calls"), "{}", b.s.line());
+    b.quiet();
+}
+
+#[test]
+fn compute_lists_on_graphics_queue_route_to_compute_queues_in_order() {
+    let Some(b) = Bench::new() else { return };
+    let done: Arc<Word> = Arc::default();
+    b.put(&[9, 0, 0, 0, 0]);
+    b.s.go(
+        0,
+        vec![
+            b.copy(false, 0, 1),
+            b.copy(true, 1, 2),
+            b.copy(true, 2, 3),
+            b.copy(false, 3, 4),
+        ],
+    );
+    b.s.signal(0, &done, 1);
+    b.until("routed batch", || done.now() == 1);
+    assert_eq!(b.has(5), [9; 5]);
+    assert_eq!(b.s.counts.ran[0].load(Relaxed), 2);
+    assert_eq!(b.s.counts.ran[1].load(Relaxed), 2);
+    assert_eq!(b.s.counts.calls[1].load(Relaxed), 1);
+    assert_eq!(b.s.counts.wrong.load(Relaxed), 0);
+    b.until("compute pairs retired", || lock(&b.s.free[1]).len() == 2);
     b.quiet();
 }
 

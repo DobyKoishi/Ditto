@@ -1,3 +1,7 @@
+using System.IO.Compression;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
 using Ditto.Core.Localization;
 using Ditto.Core.Models;
 using Ditto.Core.Services;
@@ -149,12 +153,59 @@ public sealed class CoreTests
         Assert.Equal("100", play.Environment["LARP_HITCH_MS"]);
 
         var compile = RuntimeLaunchBuilder.BuildCompileStartInfo(dittoCore);
-        Assert.Equal("8", compile.Environment["LARP_PC_RENDER_COMPILE"]);
+        var expectedCompileThreads = Math.Clamp(8, 1, Math.Max(1, Environment.ProcessorCount));
+        Assert.Equal(expectedCompileThreads.ToString(), compile.Environment["LARP_PC_RENDER_COMPILE"]);
 
         // RuntimeLibraryService resolves a valid target directory even before hustler.exe is built.
         var statuses = RuntimeLibraryService.InspectAll(@"D:\Ditto\core\hustler.exe");
         Assert.NotEmpty(statuses);
         Assert.EndsWith(@"core\dlss", statuses.First(s => s.Spec.Id == "dlss").TargetDirectory, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData(8, 2, "2")]
+    [InlineData(8, 16, "8")]
+    [InlineData(0, 8, "1")]
+    [InlineData(-4, 8, "1")]
+    [InlineData(8, 0, "1")]
+    [InlineData(8, -2, "1")]
+    public void RuntimeLaunchBuilder_BuildCompileStartInfo_ClampsCompileThreadsDeterministically(
+        int compileThreads, int processorCount, string expected)
+    {
+        var config = new LauncherConfig
+        {
+            Paths = new LauncherPaths
+            {
+                RuntimeExe = Path.Combine("ditto", "bin", "ditto.exe"),
+                GameDir = Path.Combine("ditto", "game"),
+                DataDir = Path.Combine("ditto", "data"),
+                CacheDir = Path.Combine("ditto", "cache")
+            },
+            Launch = new LaunchOptions { CompileThreads = compileThreads, ConsoleProfile = "series-x" }
+        };
+
+        var compile = RuntimeLaunchBuilder.BuildCompileStartInfo(config, processorCount);
+        Assert.Equal(expected, compile.Environment["LARP_PC_RENDER_COMPILE"]);
+    }
+
+    [Fact]
+    public void RuntimeLaunchBuilder_BuildCompileStartInfo_PreservesCustomEnvVarOverride()
+    {
+        var config = new LauncherConfig
+        {
+            Paths = new LauncherPaths
+            {
+                RuntimeExe = Path.Combine("ditto", "bin", "ditto.exe"),
+                GameDir = Path.Combine("ditto", "game"),
+                DataDir = Path.Combine("ditto", "data"),
+                CacheDir = Path.Combine("ditto", "cache")
+            },
+            Launch = new LaunchOptions { CompileThreads = 8, ConsoleProfile = "series-x" },
+            CustomEnvVars = new Dictionary<string, string> { ["LARP_PC_RENDER_COMPILE"] = "12" }
+        };
+
+        var compile = RuntimeLaunchBuilder.BuildCompileStartInfo(config, processorCount: 2);
+        Assert.Equal("12", compile.Environment["LARP_PC_RENDER_COMPILE"]);
     }
 
     [Fact]
@@ -784,5 +835,736 @@ public sealed class CoreTests
         Assert.Contains("core\\dlss\\", script);
         Assert.Contains("hustler_game.dll", script);
         Assert.Contains("Ditto.exe", script);
+
+        // User config, bindings, saves preservation and timeout abort
+        Assert.Contains("'settings.ini'", script);
+        Assert.Contains("'bindings.ini'", script);
+        Assert.Contains("'core\\bindings.ini'", script);
+        Assert.Contains("'core\\settings.ini'", script);
+        Assert.Contains("'saves\\'", script);
+        Assert.Contains("'core\\saves\\'", script);
+        Assert.Contains("if (Get-Process -Id $parentPid -ErrorAction SilentlyContinue)", script);
+        Assert.Contains("exit 1", script);
+    }
+
+    [Fact]
+    public void UpdateCheckService_BuildApplyScriptStartInfo_UsesArgumentList()
+    {
+        var scriptPath = @"C:\Temp\Ditto Update\my ""quoted"" dir\apply-update.ps1";
+        var psi = UpdateCheckService.BuildApplyScriptStartInfo(scriptPath);
+
+        Assert.Equal("powershell.exe", psi.FileName);
+        Assert.False(psi.UseShellExecute);
+        Assert.True(psi.CreateNoWindow);
+        Assert.True(string.IsNullOrEmpty(psi.Arguments));
+        Assert.Equal(
+            ["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", scriptPath],
+            psi.ArgumentList);
+    }
+
+    [Fact]
+    public async Task UpdateCheckService_DownloadAndStage_FailsClosedOnChecksumErrorsAndCleansStageDir()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "ditto-upd-test-" + Guid.NewGuid().ToString("N"));
+        var installDir = Path.Combine(root, "install");
+        var tempBase = Path.Combine(root, "temp");
+        Directory.CreateDirectory(installDir);
+        Directory.CreateDirectory(tempBase);
+
+        try
+        {
+            var zipBytes = CreateZipBytes(("Ditto.exe", "fake-exe"));
+            var actualHash = Convert.ToHexString(SHA256.HashData(zipBytes)).ToLowerInvariant();
+            var wrongHash = new string('a', 64);
+            if (wrongHash == actualHash) wrongHash = new string('b', 64);
+
+            // 1. Missing Sha256AssetDownloadUrl fails closed
+            var missingUrlUpdate = new UpdateCheckResult(
+                UpdateCheckStatus.UpdateAvailable, "0.7.3", "v0.7.4", "v0.7.4", null,
+                "https://example.invalid/release", "Ditto-v0.7.4.zip", "https://example.invalid/Ditto-v0.7.4.zip",
+                null, Sha256AssetDownloadUrl: null);
+            using var missingUrlClient = new HttpClient(new StubHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)));
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                UpdateCheckService.DownloadAndStageUpdateAsync(missingUrlUpdate, installDir, null, null, missingUrlClient, tempBase));
+            Assert.False(Directory.Exists(Path.Combine(tempBase, "DittoUpdate")));
+
+            // 2. SHA256SUMS.txt download failure throws InvalidDataException and cleans staging directory
+            var withSumsUpdate = missingUrlUpdate with { Sha256AssetDownloadUrl = "https://example.invalid/SHA256SUMS.txt" };
+            using var failedSumsClient = new HttpClient(new StubHttpMessageHandler(req =>
+            {
+                if (req.RequestUri!.AbsoluteUri.EndsWith(".zip", StringComparison.Ordinal))
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(zipBytes) };
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            }));
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                UpdateCheckService.DownloadAndStageUpdateAsync(withSumsUpdate, installDir, null, null, failedSumsClient, tempBase));
+            Assert.Empty(Directory.GetDirectories(Path.Combine(tempBase, "DittoUpdate")));
+
+            // 3. Missing asset entry in SHA256SUMS.txt throws InvalidDataException and cleans staging directory
+            using var missingEntryClient = new HttpClient(new StubHttpMessageHandler(req =>
+            {
+                if (req.RequestUri!.AbsoluteUri.EndsWith(".zip", StringComparison.Ordinal))
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(zipBytes) };
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent($"{actualHash}  other-file.zip\n") };
+            }));
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                UpdateCheckService.DownloadAndStageUpdateAsync(withSumsUpdate, installDir, null, null, missingEntryClient, tempBase));
+            Assert.Empty(Directory.GetDirectories(Path.Combine(tempBase, "DittoUpdate")));
+
+            // 4. Hash mismatch throws InvalidDataException and cleans staging directory
+            using var mismatchClient = new HttpClient(new StubHttpMessageHandler(req =>
+            {
+                if (req.RequestUri!.AbsoluteUri.EndsWith(".zip", StringComparison.Ordinal))
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(zipBytes) };
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent($"{wrongHash}  Ditto-v0.7.4.zip\n") };
+            }));
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                UpdateCheckService.DownloadAndStageUpdateAsync(withSumsUpdate, installDir, null, null, mismatchClient, tempBase));
+            Assert.Empty(Directory.GetDirectories(Path.Combine(tempBase, "DittoUpdate")));
+
+            // 5. Valid checksum succeeds and uses randomized staging directories
+            using var validClient = new HttpClient(new StubHttpMessageHandler(req =>
+            {
+                if (req.RequestUri!.AbsoluteUri.EndsWith(".zip", StringComparison.Ordinal))
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(zipBytes) };
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent($"{actualHash}  Ditto-v0.7.4.zip\n") };
+            }));
+            var staged1 = await UpdateCheckService.DownloadAndStageUpdateAsync(withSumsUpdate, installDir, null, null, validClient, tempBase);
+            var staged2 = await UpdateCheckService.DownloadAndStageUpdateAsync(withSumsUpdate, installDir, null, null, validClient, tempBase);
+
+            Assert.True(staged1.CanApplyInPlace);
+            Assert.NotNull(staged1.ScriptPath);
+            Assert.True(File.Exists(staged1.ScriptPath));
+            Assert.NotEqual(Path.GetDirectoryName(staged1.ZipPath), Path.GetDirectoryName(staged2.ZipPath));
+            Assert.StartsWith("v0.7.4-", Path.GetFileName(Path.GetDirectoryName(staged1.ZipPath)!), StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void UpdateCheckService_ExtractZipSafely_RejectsZipSlipSymlinksAndOversizedPayloadsBeforeWriting()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "ditto-zip-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+
+        try
+        {
+            // 1. Zip-Slip ../ traversal must fail before any file writes (even earlier benign entries)
+            var traversalZip = Path.Combine(root, "traversal.zip");
+            File.WriteAllBytes(traversalZip, CreateZipBytes(("benign.txt", "ok"), ("../evil.txt", "pwned")));
+            var traversalOut = Path.Combine(root, "out-traversal");
+            Assert.Throws<InvalidDataException>(() => UpdateCheckService.ExtractZipSafely(traversalZip, traversalOut));
+            Assert.False(Directory.Exists(traversalOut));
+            Assert.False(File.Exists(Path.Combine(root, "evil.txt")));
+
+            // 2. Backslash traversal ..\ must also fail on all platforms
+            var backslashZip = Path.Combine(root, "backslash.zip");
+            File.WriteAllBytes(backslashZip, CreateZipBytes(("benign.txt", "ok"), (@"sub\..\..\evil2.txt", "pwned")));
+            var backslashOut = Path.Combine(root, "out-backslash");
+            Assert.Throws<InvalidDataException>(() => UpdateCheckService.ExtractZipSafely(backslashZip, backslashOut));
+            Assert.False(Directory.Exists(backslashOut));
+
+            // 3. Unix symlink entry must fail before writing any files
+            var unixSymlinkZip = Path.Combine(root, "unix-symlink.zip");
+            WriteZipWithAttributes(unixSymlinkZip, [
+                ("benign.txt", "ok", 0),
+                ("link.txt", "/etc/passwd", unchecked((int)(0xA1FFu << 16)))
+            ]);
+            var unixSymlinkOut = Path.Combine(root, "out-unix-symlink");
+            Assert.Throws<InvalidDataException>(() => UpdateCheckService.ExtractZipSafely(unixSymlinkZip, unixSymlinkOut));
+            Assert.False(Directory.Exists(unixSymlinkOut));
+
+            // 4. Windows reparse point entry must fail before writing any files
+            var winReparseZip = Path.Combine(root, "win-reparse.zip");
+            WriteZipWithAttributes(winReparseZip, [
+                ("benign.txt", "ok", 0),
+                ("reparse.txt", "target", (int)FileAttributes.ReparsePoint)
+            ]);
+            var winReparseOut = Path.Combine(root, "out-win-reparse");
+            Assert.Throws<InvalidDataException>(() => UpdateCheckService.ExtractZipSafely(winReparseZip, winReparseOut));
+            Assert.False(Directory.Exists(winReparseOut));
+
+            // 5. Oversized uncompressed payload must fail before writing any files
+            var oversizedZip = Path.Combine(root, "oversized.zip");
+            File.WriteAllBytes(oversizedZip, CreateZipBytes(("a.bin", new string('x', 60)), ("b.bin", new string('y', 60))));
+            var oversizedOut = Path.Combine(root, "out-oversized");
+            Assert.Throws<InvalidDataException>(() =>
+                UpdateCheckService.ExtractZipSafely(oversizedZip, oversizedOut, maxEntries: 10, maxTotalUncompressedBytes: 100));
+            Assert.False(Directory.Exists(oversizedOut));
+
+            // 6. Excessive entry count must fail before writing any files
+            var tooManyOut = Path.Combine(root, "out-toomany");
+            Assert.Throws<InvalidDataException>(() =>
+                UpdateCheckService.ExtractZipSafely(oversizedZip, tooManyOut, maxEntries: 1, maxTotalUncompressedBytes: 1024));
+            Assert.False(Directory.Exists(tooManyOut));
+
+            // 7. Benign archive extracts cleanly
+            var validZip = Path.Combine(root, "valid.zip");
+            File.WriteAllBytes(validZip, CreateZipBytes(("Ditto.exe", "bin"), ("core/hustler_game.dll", "dll")));
+            var validOut = Path.Combine(root, "out-valid");
+            UpdateCheckService.ExtractZipSafely(validZip, validOut);
+            Assert.Equal("bin", File.ReadAllText(Path.Combine(validOut, "Ditto.exe")));
+            Assert.Equal("dll", File.ReadAllText(Path.Combine(validOut, "core", "hustler_game.dll")));
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task UpdateCheckService_DownloadAssetAsync_DisposesStreamBeforeMoveAcrossRepeatedRuns()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "ditto-dl-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+
+        try
+        {
+            var payload1 = Encoding.UTF8.GetBytes("first-download-payload");
+            var payload2 = Encoding.UTF8.GetBytes("second-download-payload-overwritten");
+            var call = 0;
+
+            using var client = new HttpClient(new StubHttpMessageHandler(_ =>
+            {
+                var bytes = Interlocked.Increment(ref call) == 1 ? payload1 : payload2;
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
+            }));
+
+            var path1 = await UpdateCheckService.DownloadAssetAsync("https://example.invalid/asset.zip", "Ditto.zip", dir, client);
+            Assert.Equal(payload1, File.ReadAllBytes(path1));
+            Assert.False(File.Exists(path1 + ".tmp"));
+
+            // Repeated run overwrites existing destination without IOException or lingering .tmp
+            var path2 = await UpdateCheckService.DownloadAssetAsync("https://example.invalid/asset.zip", "Ditto.zip", dir, client);
+            Assert.Equal(path1, path2);
+            Assert.Equal(payload2, File.ReadAllBytes(path2));
+            Assert.False(File.Exists(path2 + ".tmp"));
+
+            // Exclusive open succeeds immediately, confirming stream is fully disposed
+            using var exclusive = new FileStream(path2, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            Assert.Equal(payload2.Length, exclusive.Length);
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    private static byte[] CreateZipBytes(params (string Name, string Content)[] entries)
+    {
+        using var ms = new MemoryStream();
+        using (var archive = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var (name, content) in entries)
+            {
+                var entry = archive.CreateEntry(name);
+                using var writer = new StreamWriter(entry.Open(), Encoding.UTF8);
+                writer.Write(content);
+            }
+        }
+        return ms.ToArray();
+    }
+
+    private static void WriteZipWithAttributes(string zipPath, (string Name, string Content, int ExternalAttributes)[] entries)
+    {
+        using var fs = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None);
+        using var archive = new ZipArchive(fs, ZipArchiveMode.Create);
+        foreach (var (name, content, externalAttributes) in entries)
+        {
+            var entry = archive.CreateEntry(name);
+            entry.ExternalAttributes = externalAttributes;
+            using var writer = new StreamWriter(entry.Open(), Encoding.UTF8);
+            writer.Write(content);
+        }
+    }
+
+    private sealed class StubHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(responder(request));
+    }
+
+    [Fact]
+    public async Task ProcessLogPump_SerializesConcurrentStdoutAndStderrWrites()
+    {
+        const int linesPerStream = 200;
+        using var stdout = new AsyncDelayedLineReader("stdout", linesPerStream);
+        using var stderr = new AsyncDelayedLineReader("stderr", linesPerStream);
+
+        using var backing = new SlowAsyncMemoryStream();
+        await using var writer = new StreamWriter(backing, new System.Text.UTF8Encoding(false), bufferSize: 1024, leaveOpen: true)
+        {
+            AutoFlush = true
+        };
+
+        var callbackLines = new System.Collections.Concurrent.ConcurrentBag<string>();
+        IOException? writeError = null;
+
+        await ProcessLogPump.PumpStreamsAsync(
+            stdout,
+            stderr,
+            writer,
+            onLine: line => callbackLines.Add(line),
+            onWriteError: ex => writeError = ex);
+
+        Assert.Null(writeError);
+
+        backing.Position = 0;
+        using var reader = new StreamReader(backing, System.Text.Encoding.UTF8);
+        var writtenLines = new List<string>();
+        while (await reader.ReadLineAsync() is { } line)
+        {
+            writtenLines.Add(line);
+        }
+
+        Assert.Equal(linesPerStream * 2, writtenLines.Count);
+        Assert.Equal(linesPerStream * 2, callbackLines.Count);
+
+        var writtenSet = writtenLines.ToHashSet(StringComparer.Ordinal);
+        var callbackSet = callbackLines.ToHashSet(StringComparer.Ordinal);
+        for (var i = 0; i < linesPerStream; i++)
+        {
+            Assert.Contains($"stdout-{i}", writtenSet);
+            Assert.Contains($"stderr-{i}", writtenSet);
+            Assert.Contains($"stdout-{i}", callbackSet);
+            Assert.Contains($"stderr-{i}", callbackSet);
+        }
+    }
+
+    [Fact]
+    public async Task ProcessLogPump_ContinuesDrainingStreamsOnWriterIoExceptionAndNullWriter()
+    {
+        using var stdout = new AsyncDelayedLineReader("out", 25);
+        using var stderr = new AsyncDelayedLineReader("err", 25);
+        using var failingWriter = new FailingTextWriter(failAfterWrites: 3);
+
+        var callbackLines = new System.Collections.Concurrent.ConcurrentBag<string>();
+        var errorCount = 0;
+
+        await ProcessLogPump.PumpStreamsAsync(
+            stdout,
+            stderr,
+            failingWriter,
+            onLine: line => callbackLines.Add(line),
+            onWriteError: _ => Interlocked.Increment(ref errorCount));
+
+        Assert.Equal(1, errorCount);
+        Assert.Equal(50, callbackLines.Count);
+
+        using var stdout2 = new StringReader("a\nb\n");
+        using var stderr2 = new StringReader("c\nd\n");
+        var nullWriterLines = new System.Collections.Concurrent.ConcurrentBag<string>();
+
+        await ProcessLogPump.PumpStreamsAsync(stdout2, stderr2, writer: null, onLine: line => nullWriterLines.Add(line));
+        Assert.Equal(4, nullWriterLines.Count);
+    }
+
+    private sealed class AsyncDelayedLineReader(string prefix, int count) : TextReader
+    {
+        private int _index;
+
+        public override async ValueTask<string?> ReadLineAsync(CancellationToken cancellationToken)
+        {
+            var current = Interlocked.Increment(ref _index) - 1;
+            if (current >= count) return null;
+            await Task.Yield();
+            return $"{prefix}-{current}";
+        }
+    }
+
+    private sealed class SlowAsyncMemoryStream : MemoryStream
+    {
+        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Yield();
+            await base.WriteAsync(buffer, cancellationToken);
+        }
+
+        public override async Task FlushAsync(CancellationToken cancellationToken)
+        {
+            await Task.Yield();
+            await base.FlushAsync(cancellationToken);
+        }
+    }
+
+    private sealed class FailingTextWriter(int failAfterWrites) : TextWriter
+    {
+        private int _writes;
+
+        public override System.Text.Encoding Encoding => System.Text.Encoding.UTF8;
+
+        public override Task WriteLineAsync(ReadOnlyMemory<char> buffer, CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Increment(ref _writes) > failAfterWrites)
+            {
+                throw new IOException("Simulated disk full error.");
+            }
+
+            return Task.CompletedTask;
+        }
+    }
+}
+
+public sealed class SaveManagerServiceTests
+{
+    [Fact]
+    public void RestoreBackup_RemovesStaleNestedSubdirectoriesAndHandlesReadOnlyEntries()
+    {
+        var root = CreateTempRoot("restore-nested");
+        try
+        {
+            var dataDir = Path.Combine(root, "data");
+            var savesDir = SaveManagerService.GetSavesDirectory(dataDir);
+            var titleDir = SaveManagerService.GetTitleDataDirectory(dataDir);
+
+            // Live saves contain nested SARC*, newer v3 slot, top-level file, and read-only entries.
+            var staleSarcDir = Path.Combine(savesDir, "SARC0001", "v2");
+            var staleSarcFile = WriteFile(Path.Combine(staleSarcDir, "stale.sav"), "stale-sarc");
+            var newerSlotFile = WriteFile(Path.Combine(savesDir, "player1", "default", "slot~abcd", "v3", "save.dat"), "v3-live");
+            var topLevelFile = WriteFile(Path.Combine(savesDir, "legacy.dat"), "legacy");
+
+            File.SetAttributes(staleSarcFile, File.GetAttributes(staleSarcFile) | FileAttributes.ReadOnly);
+            File.SetAttributes(staleSarcDir, File.GetAttributes(staleSarcDir) | FileAttributes.ReadOnly);
+            File.SetAttributes(topLevelFile, File.GetAttributes(topLevelFile) | FileAttributes.ReadOnly);
+
+            // Backup contains only older v1 slot.
+            var backupDir = Path.Combine(root, "backup-v1");
+            WriteFile(Path.Combine(backupDir, "player1", "default", "slot~abcd", "v1", "save.dat"), "v1-restored");
+
+            var safetyBackup = SaveManagerService.RestoreBackup(dataDir, backupDir);
+
+            Assert.True(Directory.Exists(savesDir));
+            Assert.False(Directory.Exists(Path.Combine(savesDir, "SARC0001")));
+            Assert.False(Directory.Exists(Path.Combine(savesDir, "player1", "default", "slot~abcd", "v3")));
+            Assert.False(File.Exists(topLevelFile));
+
+            var restoredPath = Path.Combine(savesDir, "player1", "default", "slot~abcd", "v1", "save.dat");
+            Assert.True(File.Exists(restoredPath));
+            Assert.Equal("v1-restored", File.ReadAllText(restoredPath));
+
+            // Pre-restore safety backup preserves the previous nested live saves.
+            Assert.StartsWith("saves-backup-pre-restore-", safetyBackup.Name, StringComparison.Ordinal);
+            Assert.True(File.Exists(Path.Combine(safetyBackup.FullPath, "SARC0001", "v2", "stale.sav")));
+            Assert.True(File.Exists(Path.Combine(safetyBackup.FullPath, "player1", "default", "slot~abcd", "v3", "save.dat")));
+            Assert.Equal("v3-live", File.ReadAllText(Path.Combine(safetyBackup.FullPath, "player1", "default", "slot~abcd", "v3", "save.dat")));
+
+            // Temporary staging directory must be cleaned up.
+            Assert.Empty(Directory.EnumerateDirectories(titleDir, ".restore-stage-*"));
+        }
+        finally
+        {
+            DeleteTempRoot(root);
+        }
+    }
+
+    [Fact]
+    public void RestoreBackup_EmptyBackupClearsSavesAndPreservesSavesDirectory()
+    {
+        var root = CreateTempRoot("restore-empty");
+        try
+        {
+            var dataDir = Path.Combine(root, "data");
+            var savesDir = SaveManagerService.GetSavesDirectory(dataDir);
+            var titleDir = SaveManagerService.GetTitleDataDirectory(dataDir);
+
+            WriteFile(Path.Combine(savesDir, "player1", "cfg", "slot~1", "v1", "save.dat"), "live");
+            var emptyBackup = Path.Combine(root, "empty-backup");
+            Directory.CreateDirectory(emptyBackup);
+
+            var safetyBackup = SaveManagerService.RestoreBackup(dataDir, emptyBackup);
+
+            Assert.True(Directory.Exists(savesDir));
+            Assert.Empty(Directory.EnumerateFileSystemEntries(savesDir));
+            Assert.True(File.Exists(Path.Combine(safetyBackup.FullPath, "player1", "cfg", "slot~1", "v1", "save.dat")));
+            Assert.Empty(Directory.EnumerateDirectories(titleDir, ".restore-stage-*"));
+        }
+        finally
+        {
+            DeleteTempRoot(root);
+        }
+    }
+
+    [Fact]
+    public void RestoreBackup_RejectsBackupEqualToOrInsideSavesDirWithoutModifyingSaves()
+    {
+        var root = CreateTempRoot("restore-invalid-path");
+        try
+        {
+            var dataDir = Path.Combine(root, "data");
+            var savesDir = SaveManagerService.GetSavesDirectory(dataDir);
+            var titleDir = SaveManagerService.GetTitleDataDirectory(dataDir);
+            var nestedDir = Path.Combine(savesDir, "player1", "slot~1");
+            var liveFile = WriteFile(Path.Combine(nestedDir, "v1", "save.dat"), "keep-me");
+
+            Assert.Throws<ArgumentException>(() => SaveManagerService.RestoreBackup(dataDir, savesDir));
+            Assert.Throws<ArgumentException>(() => SaveManagerService.RestoreBackup(dataDir, nestedDir));
+
+            Assert.Equal("keep-me", File.ReadAllText(liveFile));
+            Assert.Empty(Directory.EnumerateDirectories(titleDir, "saves-backup-pre-restore-*"));
+            Assert.Empty(Directory.EnumerateDirectories(titleDir, ".restore-stage-*"));
+        }
+        finally
+        {
+            DeleteTempRoot(root);
+        }
+    }
+
+    [Fact]
+    public void RestoreBackup_FailureDuringStagingLeavesLiveSavesUntouchedAndCleansStaging()
+    {
+        var root = CreateTempRoot("restore-stage-fail");
+        try
+        {
+            var dataDir = Path.Combine(root, "data");
+            var savesDir = SaveManagerService.GetSavesDirectory(dataDir);
+            var titleDir = SaveManagerService.GetTitleDataDirectory(dataDir);
+            var liveFile = WriteFile(Path.Combine(savesDir, "SARC0001", "v2", "save.dat"), "live-original");
+
+            var backupDir = Path.Combine(root, "backup-src");
+            WriteFile(Path.Combine(backupDir, "v1", "save.dat"), "backup-v1");
+
+            var ex = Assert.Throws<IOException>(() =>
+                SaveManagerService.RestoreBackup(dataDir, backupDir, (src, dst) =>
+                {
+                    Directory.CreateDirectory(dst);
+                    File.WriteAllText(Path.Combine(dst, "partial.tmp"), "partial");
+                    throw new IOException("Simulated staging read failure.");
+                }));
+
+            Assert.Contains("Simulated staging read failure", ex.Message);
+            Assert.True(File.Exists(liveFile));
+            Assert.Equal("live-original", File.ReadAllText(liveFile));
+            Assert.Empty(Directory.EnumerateDirectories(titleDir, ".restore-stage-*"));
+        }
+        finally
+        {
+            DeleteTempRoot(root);
+        }
+    }
+
+    [Fact]
+    public void RestoreBackup_FailureDuringPopulateRollsBackFromSafetyBackupAndCleansStaging()
+    {
+        var root = CreateTempRoot("restore-rollback");
+        try
+        {
+            var dataDir = Path.Combine(root, "data");
+            var savesDir = SaveManagerService.GetSavesDirectory(dataDir);
+            var titleDir = SaveManagerService.GetTitleDataDirectory(dataDir);
+
+            var liveSarc = WriteFile(Path.Combine(savesDir, "SARC0001", "v2", "slot.sav"), "live-sarc");
+            var liveSlot = WriteFile(Path.Combine(savesDir, "player1", "default", "slot~a", "v2", "save.dat"), "live-v2");
+
+            var backupDir = Path.Combine(root, "backup-v1");
+            WriteFile(Path.Combine(backupDir, "player1", "default", "slot~a", "v1", "save.dat"), "backup-v1");
+
+            var callCount = 0;
+            var ex = Assert.Throws<IOException>(() =>
+                SaveManagerService.RestoreBackup(dataDir, backupDir, (src, dst) =>
+                {
+                    callCount++;
+                    if (callCount == 1)
+                    {
+                        // Staging succeeds.
+                        CopyDirectoryHelper(src, dst);
+                        return;
+                    }
+
+                    // Populate fails partway after writing a partial file into savesDir.
+                    Directory.CreateDirectory(Path.Combine(dst, "partial-dir"));
+                    File.WriteAllText(Path.Combine(dst, "partial-dir", "corrupt.dat"), "partial");
+                    throw new IOException("Simulated populate write failure.");
+                }));
+
+            Assert.Contains("Simulated populate write failure", ex.Message);
+            Assert.Equal(2, callCount);
+
+            // Live saves must be rolled back to exact pre-restore contents.
+            Assert.True(File.Exists(liveSarc));
+            Assert.Equal("live-sarc", File.ReadAllText(liveSarc));
+            Assert.True(File.Exists(liveSlot));
+            Assert.Equal("live-v2", File.ReadAllText(liveSlot));
+            Assert.False(Directory.Exists(Path.Combine(savesDir, "partial-dir")));
+            Assert.False(Directory.Exists(Path.Combine(savesDir, "player1", "default", "slot~a", "v1")));
+
+            // Temporary staging directory must be cleaned up.
+            Assert.Empty(Directory.EnumerateDirectories(titleDir, ".restore-stage-*"));
+        }
+        finally
+        {
+            DeleteTempRoot(root);
+        }
+    }
+
+    [Fact]
+    public void RestoreBackup_PreservesSymlinkTargetWhenClearingSavesDir()
+    {
+        var root = CreateTempRoot("restore-symlink");
+        try
+        {
+            var dataDir = Path.Combine(root, "data");
+            var titleDir = SaveManagerService.GetTitleDataDirectory(dataDir);
+            var savesDir = SaveManagerService.GetSavesDirectory(dataDir);
+            var targetDir = Path.Combine(root, "shared-target");
+            Directory.CreateDirectory(titleDir);
+            Directory.CreateDirectory(targetDir);
+
+            try
+            {
+                Directory.CreateSymbolicLink(savesDir, targetDir);
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+            {
+                // Skip symlink assertion on Windows environments without symlink privileges.
+                return;
+            }
+
+            WriteFile(Path.Combine(targetDir, "SARC0001", "v2", "stale.sav"), "stale");
+            var backupDir = Path.Combine(root, "backup-v1");
+            WriteFile(Path.Combine(backupDir, "player1", "v1", "save.dat"), "restored");
+
+            SaveManagerService.RestoreBackup(dataDir, backupDir);
+
+            Assert.Equal(targetDir, SaveManagerService.GetLinkTarget(savesDir));
+            Assert.False(Directory.Exists(Path.Combine(targetDir, "SARC0001")));
+            Assert.Equal("restored", File.ReadAllText(Path.Combine(targetDir, "player1", "v1", "save.dat")));
+        }
+        finally
+        {
+            DeleteTempRoot(root);
+        }
+    }
+
+    [Fact]
+    public void ListSaves_ReturnsNestedSaveFilesWithRelativePaths()
+    {
+        var root = CreateTempRoot("list-saves");
+        try
+        {
+            var dataDir = Path.Combine(root, "data");
+            var savesDir = SaveManagerService.GetSavesDirectory(dataDir);
+
+            var olderFile = WriteFile(Path.Combine(savesDir, "player1", "default", "slot~1a2b", "v1", "save.bin"), "old");
+            var newerFile = WriteFile(Path.Combine(savesDir, "SARC0001", "meta.dat"), "new-meta");
+            var topFile = WriteFile(Path.Combine(savesDir, "profile.dat"), "top");
+
+            var t1 = new DateTime(2026, 1, 1, 10, 0, 0, DateTimeKind.Utc);
+            var t2 = new DateTime(2026, 1, 2, 10, 0, 0, DateTimeKind.Utc);
+            var t3 = new DateTime(2026, 1, 3, 10, 0, 0, DateTimeKind.Utc);
+            File.SetLastWriteTimeUtc(olderFile, t1);
+            File.SetLastWriteTimeUtc(topFile, t2);
+            File.SetLastWriteTimeUtc(newerFile, t3);
+
+            var saves = SaveManagerService.ListSaves(dataDir);
+
+            Assert.Equal(3, saves.Count);
+            Assert.Equal(Path.GetRelativePath(savesDir, newerFile), saves[0].FileName);
+            Assert.Equal("profile.dat", saves[1].FileName);
+            Assert.Equal(Path.GetRelativePath(savesDir, olderFile), saves[2].FileName);
+            Assert.Equal(newerFile, saves[0].FullPath);
+            Assert.Equal(olderFile, saves[2].FullPath);
+        }
+        finally
+        {
+            DeleteTempRoot(root);
+        }
+    }
+
+    [Fact]
+    public void DiscoverSiblingSaveFolders_CountsNestedSavesAndReportsLatestTimestamp()
+    {
+        var root = CreateTempRoot("discover-sibling");
+        try
+        {
+            var gameDir = Path.Combine(root, "game");
+            Directory.CreateDirectory(gameDir);
+
+            var sharedSaves = Path.Combine(root, "shared-saves", "saves");
+            var f1 = WriteFile(Path.Combine(sharedSaves, "player1", "default", "slot~1", "v1", "a.bin"), "a");
+            var f2 = WriteFile(Path.Combine(sharedSaves, "player1", "default", "slot~1", "v2", "b.bin"), "bb");
+
+            var tOld = new DateTime(2026, 2, 1, 8, 0, 0, DateTimeKind.Utc);
+            var tNew = new DateTime(2026, 2, 5, 12, 30, 0, DateTimeKind.Utc);
+            File.SetLastWriteTimeUtc(f1, tOld);
+            File.SetLastWriteTimeUtc(f2, tNew);
+
+            var vodkaSaves = Path.Combine(root, "vodka-win64", "data", SaveManagerService.TitleId, "saves");
+            WriteFile(Path.Combine(vodkaSaves, "SARC0001", "v1", "c.bin"), "ccc");
+
+            var config = new LauncherConfig
+            {
+                Paths = new LauncherPaths { GameDir = gameDir }
+            };
+
+            var discovered = SaveManagerService.DiscoverSiblingSaveFolders(config);
+
+            var shared = Assert.Single(discovered, d => string.Equals(d.SavesPath, sharedSaves, StringComparison.OrdinalIgnoreCase));
+            Assert.Equal("Shared saves", shared.Label);
+            Assert.Equal(2, shared.FileCount);
+            Assert.NotNull(shared.LatestWrite);
+            Assert.Equal(new DateTimeOffset(tNew), shared.LatestWrite!.Value.ToUniversalTime());
+
+            var vodka = Assert.Single(discovered, d => string.Equals(d.SavesPath, vodkaSaves, StringComparison.OrdinalIgnoreCase));
+            Assert.Equal("VODKA", vodka.Label);
+            Assert.Equal(1, vodka.FileCount);
+            Assert.NotNull(vodka.LatestWrite);
+        }
+        finally
+        {
+            DeleteTempRoot(root);
+        }
+    }
+
+    private static string CreateTempRoot(string suffix)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"ditto-save-test-{suffix}-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    private static string WriteFile(string path, string content)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, content);
+        return path;
+    }
+
+    private static void CopyDirectoryHelper(string sourceDir, string destinationDir)
+    {
+        Directory.CreateDirectory(destinationDir);
+        foreach (var file in Directory.EnumerateFiles(sourceDir, "*", SearchOption.TopDirectoryOnly))
+        {
+            File.Copy(file, Path.Combine(destinationDir, Path.GetFileName(file)), overwrite: true);
+        }
+        foreach (var sub in Directory.EnumerateDirectories(sourceDir))
+        {
+            CopyDirectoryHelper(sub, Path.Combine(destinationDir, Path.GetFileName(sub)));
+        }
+    }
+
+    private static void DeleteTempRoot(string root)
+    {
+        if (!Directory.Exists(root)) return;
+
+        foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+        {
+            try
+            {
+                var attrs = File.GetAttributes(file);
+                if ((attrs & FileAttributes.ReadOnly) != 0)
+                {
+                    File.SetAttributes(file, attrs & ~FileAttributes.ReadOnly);
+                }
+            }
+            catch
+            {
+                // Ignore best-effort cleanup errors.
+            }
+        }
+
+        Directory.Delete(root, recursive: true);
     }
 }

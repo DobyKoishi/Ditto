@@ -5,7 +5,6 @@ use std::ffi::c_void;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::Instant;
 
 use larp_game::settings::Target;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
@@ -16,9 +15,11 @@ use super::gbuffer;
 use super::mask_combine;
 use super::ngx::{Feature, Ngx, PRESET_E, Picture, PictureRr, RR_PRESET_DEFAULT, rr_preset_for_driver};
 use super::nr;
+use super::retire;
 use super::rrdecode;
 use super::rrhit;
 use super::sharpen;
+use super::specular_motion;
 use crate::render::{self, Recorder};
 use crate::streamline::{self, Scene};
 
@@ -116,6 +117,7 @@ pub(crate) fn set_ray_reconstruction(on: bool) {
         rrhit::watch(false);
         rrdecode::clear();
         mask_combine::clear();
+        specular_motion::clear();
     }
 }
 
@@ -297,18 +299,6 @@ fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
     of.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Features nobody wants any more, until the card is through with what was begun before that.
-static LEFT: Mutex<Vec<(Instant, Feature)>> = Mutex::new(Vec::new());
-
-fn leave(feature: Option<Feature>) {
-    let gone: Vec<_> = {
-        let mut left = lock(&LEFT);
-        left.extend(feature.map(|f| (Instant::now(), f)));
-        left.extract_if(.., |(when, _)| render::through(*when)).collect()
-    };
-    drop(gone);
-}
-
 /// The least and the greatest place within a pixel that pictures were drawn at, across and down. DLSS makes its detail of their being different.
 struct Places([f32; 4]);
 static PLACES: Mutex<Places> = Mutex::new(Places::NONE);
@@ -364,13 +354,15 @@ extern "system" fn destroy(at: *mut *mut c_void, _memory: *const c_void) -> u32 
     }
     // SAFETY: as above; the engine is done with it.
     let context = unsafe { Box::from_raw(context.cast::<Context>()) };
-    leave(context.feature.into_inner().unwrap_or_else(PoisonError::into_inner));
-    drop(context.fsr.into_inner().unwrap_or_else(PoisonError::into_inner));
+    retire::defer(context.feature.into_inner().unwrap_or_else(PoisonError::into_inner));
+    retire::defer(context.fsr.into_inner().unwrap_or_else(PoisonError::into_inner));
     nr::clear();
     rrdecode::clear();
     mask_combine::clear();
     rrhit::clear();
+    specular_motion::clear();
     sharpen::clear();
+    retire::drain();
     ffx::OK
 }
 
@@ -399,7 +391,7 @@ extern "system" fn dispatch(at: *mut *mut c_void, desc: *const u8) -> u32 {
     if !render::for_list(of.list, |r| done = picture(r, context, &of)) {
         done = Err(format!("the list {:#x} is of no context that is known", of.list));
     }
-    leave(None);
+    retire::drain();
     match done {
         Ok(()) => {
             let n = MADE.fetch_add(1, Relaxed) + 1;
@@ -441,8 +433,9 @@ fn picture(r: &mut Recorder, context: &Context, of: &Dispatch) -> Result<(), Str
     let transparency = (of.transparency != 0 && of.transparency != of.reactive).then(|| renderer.texture(of.transparency, false)).flatten();
     let to = texture(of.output, true, "output")?;
     let frame = renderer.ends.all();
-    let gb = if rr_active() { gbuffer::take(of.render, frame) } else { None };
-    let gpu_cam = if gb.is_some() { rrhit::take_camera(frame) } else { None };
+    let rr_on = rr_active();
+    let gb = if rr_on { gbuffer::take(of.render, frame) } else { None };
+    let gpu_cam = if rr_on { rrhit::take_camera(frame) } else { None };
     let use_rr = gb.is_some() && gpu_cam.is_some() && rrdecode::ready();
     let mut feature = lock(&context.feature);
     static SAID: AtomicBool = AtomicBool::new(false);
@@ -454,7 +447,7 @@ fn picture(r: &mut Recorder, context: &Context, of: &Dispatch) -> Result<(), Str
     let want_preset = if use_rr { rr_preset } else { preset_now() };
     let fits = feature.as_ref().is_some_and(|f| f.is_rr == use_rr && f.render == of.render && f.output == output && f.preset == want_preset);
     if !fits {
-        leave(feature.take());
+        retire::defer(feature.take());
     }
     let mut textures: Vec<_> = [Some(&colour), Some(&depth), Some(&motion), exposure.as_ref(), Some(&to)].into_iter().flatten().cloned().collect();
     if let Some(cap) = &gb
@@ -479,18 +472,31 @@ fn picture(r: &mut Recorder, context: &Context, of: &Dispatch) -> Result<(), Str
                     && let (Some(cap), Some(cam)) = (&gb, &gpu_cam)
                 {
                     let (view_to_clip, proj_scale) = rrhit::view_to_clip_lh(cam.scale, of.render, of.planes, of.angle, context.of.depth_inverted);
+                    // Create the DLSS-RR feature BEFORE sampling the hit-distance snapshot so concurrent
+                    // reflection passes running during first-frame feature compilation land before lookup.
+                    let created_rr = feature.is_none();
+                    if created_rr {
+                        *feature = Some(ngx.feature_rr(list, &context.of, of.render, output, rr_preset)?);
+                    }
                     let hit_snap = rrhit::take_snapshot(frame);
+                    // Use engine camera-cut reset (`of.reset`), not NGX feature-creation reset (`!fits`),
+                    // so specular MV activates immediately on RR creation/recreation when prior camera history exists.
+                    let spec_mv_mat = specular_motion::advance(cam.world_to_view_lh, view_to_clip, of.render, frame, of.reset);
                     match rrdecode::prepare_record(
                         &device,
                         cap,
                         &depth.resource,
                         DXGI_FORMAT(depth.format as i32),
+                        &motion.resource,
+                        DXGI_FORMAT(motion.format as i32),
+                        of.motion_scale,
                         of.render,
                         context.of.depth_inverted,
                         of.planes,
                         cam,
                         proj_scale,
                         hit_snap.as_ref(),
+                        spec_mv_mat,
                     ) {
                         Ok(dec) => {
                             let mask_prep = mask_combine::prepare_rr(
@@ -504,12 +510,11 @@ fn picture(r: &mut Recorder, context: &Context, of: &Dispatch) -> Result<(), Str
                             );
                             // SAFETY: merged entry/exit barriers serialize both dispatches before DLSS-RR reads their outputs.
                             rrdecode::dispatch_with_mask(list, &dec, mask_prep.as_ref());
-                            let (decoded, has_hit) = (dec.outputs, dec.has_hit);
+                            let (decoded, has_hit, has_specular_mv) = (dec.outputs, dec.has_hit, dec.has_specular_mv);
                             let prep = mask_prep.map_or(mask_combine::Prep { mask: None, color: None }, |m| m.prep);
-                            if feature.is_none() {
-                                *feature = Some(ngx.feature_rr(list, &context.of, of.render, output, rr_preset)?);
+                            if created_rr {
                                 tracing::info!(
-                                    "DLSS Ray Reconstruction: made for {:?} to {output:?} (preset {}, hit={has_hit})",
+                                    "DLSS Ray Reconstruction: made for {:?} to {output:?} (preset {}, hit={has_hit}, specular_mv={has_specular_mv})",
                                     of.render,
                                     rr_preset_label(rr_preset)
                                 );
@@ -518,7 +523,7 @@ fn picture(r: &mut Recorder, context: &Context, of: &Dispatch) -> Result<(), Str
                             let rr_pic = PictureRr {
                                 colour: prep.color.as_ref().unwrap_or(&colour.resource),
                                 depth: &depth.resource,
-                                motion: &motion.resource,
+                                motion: if has_specular_mv { &decoded.specular_mv } else { &motion.resource },
                                 exposure: exposure.as_ref().map(|t| &t.resource),
                                 diffuse_albedo: &decoded.albedo,
                                 specular_albedo: &decoded.specular,
@@ -543,9 +548,19 @@ fn picture(r: &mut Recorder, context: &Context, of: &Dispatch) -> Result<(), Str
                                     if !SAID_RR.swap(true, Relaxed) {
                                         tracing::info!(
                                             has_hit,
+                                            has_specular_mv,
                                             bias_mask = prep.mask.is_some(),
                                             sanitized_color = prep.color.is_some(),
                                             "DLSS Ray Reconstruction: first frame evaluated successfully"
+                                        );
+                                    }
+                                    static SAID_SPEC_MV: AtomicBool = AtomicBool::new(false);
+                                    if has_specular_mv && !SAID_SPEC_MV.swap(true, Relaxed) {
+                                        tracing::info!(
+                                            render = ?of.render,
+                                            has_hit,
+                                            has_specular_mv,
+                                            "DLSS Ray Reconstruction: specular motion vectors active (u4)"
                                         );
                                     }
                                     let scene = Scene {
@@ -564,7 +579,7 @@ fn picture(r: &mut Recorder, context: &Context, of: &Dispatch) -> Result<(), Str
                                 Err(why) => {
                                     static SAID_RR_FAIL: AtomicBool = AtomicBool::new(false);
                                     once(&SAID_RR_FAIL, || format!("Ray Reconstruction eval failed, falling back to SR: {why}"));
-                                    leave(feature.take());
+                                    retire::defer(feature.take());
                                     reset = true;
                                 }
                             }
@@ -572,14 +587,23 @@ fn picture(r: &mut Recorder, context: &Context, of: &Dispatch) -> Result<(), Str
                         Err(why) => {
                             static SAID_DEC_FAIL: AtomicBool = AtomicBool::new(false);
                             once(&SAID_DEC_FAIL, || format!("rrdecode failed, falling back to SR: {why}"));
-                            leave(feature.take());
+                            retire::defer(feature.take());
                             reset = true;
                         }
                     }
                 }
                 RR_DENOISING.store(false, Relaxed);
+                // Keep camera history warm while RR is requested but waiting on `rrdecode` compile
+                // or a G-buffer frame so the first RR frame has a valid previous camera immediately.
+                if rr_on
+                    && !use_rr
+                    && let Some(cam) = gpu_cam
+                {
+                    let (view_to_clip, _) = rrhit::view_to_clip_lh(cam.scale, of.render, of.planes, of.angle, context.of.depth_inverted);
+                    let _ = specular_motion::advance(cam.world_to_view_lh, view_to_clip, of.render, frame, of.reset);
+                }
                 if feature.as_ref().is_some_and(|f| f.is_rr) {
-                    leave(feature.take());
+                    retire::defer(feature.take());
                     reset = true;
                 }
                 let sr_preset = preset_now();
@@ -646,6 +670,7 @@ fn picture_fsr(r: &mut Recorder, context: &Context, of: &Dispatch, fsr: &Arc<Fsr
     let mut fsr_ctx = lock(&context.fsr);
     let fits = fsr_ctx.as_ref().is_some_and(|c| c.render == of.render && c.output == output);
     if !fits {
+        retire::defer(fsr_ctx.take());
         *fsr_ctx = Some(fsr.create_context(&context.of, of.render, output)?);
     }
     let sharpness = crate::settings::wanted(Target::Sharpening).unwrap_or(0.2) as f32;

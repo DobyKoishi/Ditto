@@ -41,7 +41,7 @@ use super::finished::Finished;
 use super::formats::{Formats, plain};
 use super::pack::{Code, Pack};
 use super::plan::{Plan, Source};
-use super::{joined, rectangles, rootsig, sampler_places, slow, values};
+use super::{cullfirst, joined, memguard, rectangles, rootsig, sampler_places, slow, values};
 
 /// shaders/quad_mask.hlsl, as its header says how.
 pub const QUAD_MASK_SHADER: &[u8] = include_bytes!("../../shaders/quad_mask.dxil");
@@ -101,6 +101,10 @@ pub struct Made {
     name: Name,
     /// The last turn ([`Pipelines::turn`]) in which a draw wanted it. 0: none did.
     last: AtomicU32,
+    /// Part of the depth-pyramid / batch-cull chain or window handoff: prioritized, lasting, and never skipped.
+    cull_first: bool,
+    /// Shadow-casting pipeline: waits for compilation instead of skipping.
+    shadow_wait: bool,
 }
 
 /// A pipeline state, and whether some list had it set before ([`Made::set`]).
@@ -136,8 +140,19 @@ pub(crate) fn kept_with(memory: u64) -> usize {
     }
     match memory >> 30 {
         0..20 => 5120,
-        20..44 => 2 * KEPT,
-        _ => 4 * KEPT,
+        20..28 => 3 * KEPT,
+        28..44 => 4 * KEPT,
+        44..60 => 6 * KEPT,
+        _ => 8 * KEPT,
+    }
+}
+
+fn total_memory() -> u64 {
+    // SAFETY: a plain question; the structure says how large it is.
+    unsafe {
+        let mut all: MEMORYSTATUSEX = std::mem::zeroed();
+        all.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
+        if GlobalMemoryStatusEx(&mut all) == 0 { 0 } else { all.ullTotalPhys }
     }
 }
 
@@ -146,16 +161,27 @@ pub(crate) fn kept_here() -> usize {
     if let Some(n) = std::env::var("LARP_PC_PIPELINES_KEPT").ok().and_then(|v| v.trim().parse::<usize>().ok()).filter(|&n| n >= 512) {
         return n;
     }
-    // SAFETY: a plain question; the structure says how large it is.
-    let memory = unsafe {
-        let mut all: MEMORYSTATUSEX = std::mem::zeroed();
-        all.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
-        if GlobalMemoryStatusEx(&mut all) == 0 { 0 } else { all.ullTotalPhys }
-    };
-    kept_with(memory)
+    kept_with(total_memory())
 }
+
 /// So many turns a state stays at least after a draw wanted it.
 pub(crate) const STAYS: u32 = 180;
+
+/// How many turns a state stays at least after a draw wanted it, on a PC with so many bytes of memory.
+/// High-RAM systems retain active states longer so shaders are not evicted and rebuilt mid-game.
+pub(crate) fn stays_with(memory: u64) -> u32 {
+    match memory >> 30 {
+        0..20 => STAYS,
+        20..28 => STAYS * 2,
+        28..44 => 600,
+        _ => 900,
+    }
+}
+
+/// How many turns a state stays at least on this PC.
+pub(crate) fn stays_here() -> u32 {
+    stays_with(total_memory())
+}
 
 impl Made {
     /// The pipeline state, once it is made. It stays for [`STAYS`] turns after a draw wanted it ([`Pipelines::want`]).
@@ -208,10 +234,24 @@ impl Made {
     }
 
     /// [`Self::state`], after waiting for it up to `most`. None when it failed or takes longer.
+    /// Culling-chain and shadow pipelines wait in full instead of being skipped on short timeouts.
     pub fn wait(&self, most: Duration) -> Option<&ID3D12PipelineState> {
+        let budget = if (self.cull_first && cullfirst::on()) || (self.shadow_wait && cullfirst::shadow_wait()) {
+            most.max(Duration::from_secs(30))
+        } else {
+            most
+        };
         let done = lock(&self.done);
-        drop(self.told.wait_timeout_while(done, most, |done| !*done));
+        drop(self.told.wait_timeout_while(done, budget, |done| !*done));
         self.state()
+    }
+
+    /// Re-arms a pipeline whose compile was deferred by [`memguard`] so it will be retried later.
+    fn defer(&self) {
+        let mut done = lock(&self.done);
+        *done = false;
+        self.asked.store(NOT_ASKED, Ordering::Release);
+        self.told.notify_all();
     }
 
     /// For whoever began to make it.
@@ -264,12 +304,20 @@ impl Made {
 
     /// A pipeline there will be no state of.
     fn refused(why: String, name: Name) -> Self {
-        let made = Self::new(Arc::new(Plan { slot_entries: Vec::new(), system: None, stages: Vec::new(), dwords: 0 }), None, Rectangles::No, None, name);
+        let made = Self::new(Arc::new(Plan { slot_entries: Vec::new(), system: None, stages: Vec::new(), dwords: 0 }), None, Rectangles::No, None, name, false, false);
         made.finish(Err(why));
         made
     }
 
-    fn new(plan: Arc<Plan>, signature: Option<ID3D12RootSignature>, rectangles: Rectangles, recipe: Option<Recipe>, name: Name) -> Self {
+    fn new(
+        plan: Arc<Plan>,
+        signature: Option<ID3D12RootSignature>,
+        rectangles: Rectangles,
+        recipe: Option<Recipe>,
+        name: Name,
+        cull_first: bool,
+        shadow_wait: bool,
+    ) -> Self {
         Self {
             plan,
             signature,
@@ -282,6 +330,8 @@ impl Made {
             recipe,
             name,
             last: AtomicU32::new(0),
+            cull_first,
+            shadow_wait,
         }
     }
 }
@@ -318,6 +368,8 @@ pub struct Pipelines {
     threads: Vec<JoinHandle<()>>,
     /// So many states stay ([`KEPT`]).
     most: usize,
+    /// So many turns a state stays at least after a draw wanted it ([`STAYS`]).
+    stays: u32,
 }
 
 struct Shared {
@@ -408,7 +460,7 @@ impl Pipelines {
             std::thread::Builder::new().name(format!("pipelines {n}")).spawn(move || shared.make_all()).map_err(|e| format!("a thread for pipelines: {e}"))
         };
         let threads = (0..threads).map(start).collect::<Result<_, _>>()?;
-        Ok(Self { shared, threads, most: KEPT })
+        Ok(Self { shared, threads, most: KEPT, stays: STAYS })
     }
 
     /// From now on what counts as kept ([`Self::keep`]) has its other half with Windows, too; what `finished` does not know is made for that.
@@ -422,6 +474,12 @@ impl Pipelines {
     /// Keeps so many states instead of [`KEPT`].
     pub(crate) fn at_most(mut self, most: usize) -> Self {
         self.most = most;
+        self
+    }
+
+    /// Keeps each wanted state for at least so many turns instead of [`STAYS`].
+    pub(crate) fn staying(mut self, stays: u32) -> Self {
+        self.stays = stays.max(1);
         self
     }
 
@@ -537,14 +595,21 @@ impl Pipelines {
         };
         drop(free);
         let count = lock(&s.there).len();
-        if count <= self.most || now <= STAYS {
+        if count <= self.most || now <= self.stays {
             return now;
         }
         // (Some more than need be, or every new one would bring the next look at all of them.)
         let over = (count - self.most + self.most / 16).min(AT_A_TIME);
-        let until = now - STAYS;
+        let until = now - self.stays;
         let mut there = std::mem::take(&mut *lock(&s.there));
-        let mut idle: Vec<(u32, usize)> = there.iter().enumerate().map(|(i, m)| (m.last.load(Ordering::Relaxed), i)).filter(|(last, _)| *last <= until).collect();
+        let keep_cull = cullfirst::on();
+        let mut idle: Vec<(u32, usize)> = there
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| !(keep_cull && m.cull_first))
+            .map(|(i, m)| (m.last.load(Ordering::Relaxed), i))
+            .filter(|(last, _)| *last <= until)
+            .collect();
         idle.sort_unstable();
         let (mut went, states): (Vec<usize>, Vec<_>) = idle.iter().take(over).filter_map(|&(_, i)| Some((i, there[i].take(until)?))).unzip();
         went.sort_unstable();
@@ -627,7 +692,15 @@ impl Shared {
             if made.failed().is_none() {
                 // One made ahead so far stands in the other queue too: whoever comes to it second finds it begun.
                 let mut q = lock(&self.queues);
-                if urgency == NOW { q.now.push_back(made.clone()) } else { q.ahead.push_back(made.clone()) }
+                if urgency == NOW {
+                    if made.cull_first && cullfirst::on() {
+                        q.now.push_front(made.clone());
+                    } else {
+                        q.now.push_back(made.clone());
+                    }
+                } else {
+                    q.ahead.push_back(made.clone());
+                }
                 drop(q);
                 self.work.notify_one();
             }
@@ -638,7 +711,8 @@ impl Shared {
     /// Everything but the pipeline state.
     fn describe(&self, of: &Pipeline, quad: bool, name: Name) -> Result<Made, String> {
         let (plan, recipe) = self.recipe(of, quad)?;
-        Ok(Made::new(plan, Some(recipe.signature.clone()), recipe.rectangles, Some(recipe), name))
+        let (cull_first, shadow_wait) = recipe.programs.classify();
+        Ok(Made::new(plan, Some(recipe.signature.clone()), recipe.rectangles, Some(recipe), name, cull_first, shadow_wait))
     }
 
     /// What a pipeline reads, and what it is made of.
@@ -738,9 +812,16 @@ impl Shared {
         let now = made.asked.load(Ordering::Acquire) == NOW;
         let Some(recipe) = made.recipe.as_ref().filter(|_| made.begin()) else { return };
         let (began, at_work) = (Instant::now(), AtWork::now());
+        memguard::take_deferred();
         // (A panic, whatever it were, must not leave a draw waiting for ever.)
         let make = || recipe.make(&self.device, &self.pack, self.compiled.as_ref());
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(make)).unwrap_or_else(|_| Err("its making panicked".to_owned()));
+        if result.is_err() && memguard::take_deferred() {
+            // Refused temporarily for low commit headroom: leave unfailed so it will be retried later.
+            self.asked.fetch_sub(1, Ordering::AcqRel);
+            made.defer();
+            return;
+        }
         let micros = began.elapsed().as_micros() as u64;
         if now && began.elapsed() >= LONG && self.long.fetch_add(1, Ordering::AcqRel) < TOLD {
             let from = match &result {
@@ -881,6 +962,20 @@ impl Programs {
         Ok(Self { first: shader(stage, hash)?, pixel })
     }
 
+    /// Classifies whether this pipeline is part of the culling chain (`cull_first`) or draws shadows (`shadow_wait`).
+    fn classify(&self) -> (bool, bool) {
+        let first_cull = cullfirst::of_stage(self.first.stage, &self.first.code) || cullfirst::window_draw_u64(self.first.hash);
+        let first_shadow = cullfirst::shadow_container(&self.first.code);
+        let (pixel_cull, pixel_shadow) = match &self.pixel {
+            Pixel::Of(p) => (
+                cullfirst::of_stage(p.stage, &p.code) || cullfirst::window_draw_u64(p.hash),
+                cullfirst::shadow_container(&p.code),
+            ),
+            Pixel::None | Pixel::MaskAlone => (false, false),
+        };
+        (first_cull || pixel_cull, first_shadow || pixel_shadow)
+    }
+
     /// The code of the first program and of the pixel program, in the forms that fit each other. An error says what does not.
     fn code(&self, pack: &Pack) -> Result<(Code, Option<Taken>), String> {
         let first = &self.first;
@@ -1009,6 +1104,17 @@ impl Recipe {
 
     /// The pipeline state with these two codes for the programs, and what the driver made of it before, if that is known.
     fn make_of(&self, device: &ID3D12Device2, first: &[u8], pixel: Option<&[u8]>, before: Option<&[u8]>) -> Result<ID3D12PipelineState, String> {
+        let _gate = if before.is_none() {
+            let figures = memguard::figures_now();
+            let verdict = memguard::decide(0, figures, memguard::floors());
+            if verdict.refuses() {
+                memguard::refuse_compile(&self.programs.to_string(), verdict, figures);
+                return Err("memory guard: commit headroom below floor".to_owned());
+            }
+            (verdict == memguard::Verdict::Throttle).then(memguard::compile_gate)
+        } else {
+            None
+        };
         // SAFETY: a description that is whole while this is asked.
         self.described(first, pixel, before, |desc| unsafe { device.CreatePipelineState(desc) })
     }
@@ -1485,8 +1591,16 @@ pub(crate) mod tests {
     #[test]
     fn a_pc_with_more_memory_keeps_more_of_them() {
         // Windows says a little less than there is.
-        assert_eq!([8, 16, 32, 64].map(|gb: u64| kept_with((gb << 30) - (900 << 20))), [2560, 5120, 2 * KEPT, 4 * KEPT]);
+        assert_eq!(
+            [8, 16, 24, 32, 48, 64].map(|gb: u64| kept_with((gb << 30) - (900 << 20))),
+            [2560, 5120, 3 * KEPT, 4 * KEPT, 6 * KEPT, 8 * KEPT]
+        );
+        assert_eq!(
+            [8, 16, 24, 32, 48, 64].map(|gb: u64| stays_with((gb << 30) - (900 << 20))),
+            [STAYS, STAYS, STAYS * 2, 600, 900, 900]
+        );
         assert!(kept_here() >= 2048);
+        assert!(stays_here() >= STAYS);
         // A thread that sleeps is not at work.
         let at_work = AtWork::now();
         std::thread::sleep(Duration::from_millis(30));

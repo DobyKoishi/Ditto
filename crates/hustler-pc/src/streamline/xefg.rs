@@ -454,10 +454,19 @@ pub(crate) fn describe(list: &ID3D12GraphicsCommandList7, depth: &ID3D12Resource
     let _ = INIT_JITTERED_MV;
 }
 
+fn next_present_id(current: u32) -> u32 {
+    current.wrapping_add(1).max(1)
+}
+
+fn xell_snapshot() -> Option<(&'static Api, Handle, u32)> {
+    let guard = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+    guard.as_ref().map(|r| (r.api, r.xell, r.present_id))
+}
+
 /// Tags the HUD-less scene texture before UI planes are composited onto the back buffer.
 pub(crate) fn tag_hudless(list: &ID3D12GraphicsCommandList7, hudless: &ID3D12Resource, size: [u32; 2]) {
-    let mut guard = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(r) = guard.as_mut() else { return };
+    let guard = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(r) = guard.as_ref() else { return };
     if !r.enabled {
         return;
     }
@@ -473,37 +482,51 @@ pub(crate) fn tag_hudless(list: &ID3D12GraphicsCommandList7, hudless: &ID3D12Res
     // SAFETY: live context and open command list.
     unsafe {
         let _ = (r.api.tag_resource)(r.fg, list.as_raw(), id, &data);
-        let _ = (r.api.xell_marker)(r.xell, id, XELL_PRESENT_START);
-        let _ = (r.api.xell_marker)(r.xell, id, XELL_PRESENT_END);
     }
-    r.present_id = r.present_id.wrapping_add(1).max(1);
+}
+
+pub(crate) fn before_present() {
+    let Some((api, xell, id)) = xell_snapshot() else { return };
+    // SAFETY: live XeLL context; RUNNING lock is released before FFI calls.
+    unsafe {
+        let _ = (api.xell_marker)(xell, id, XELL_RENDERSUBMIT_END);
+        let _ = (api.xell_marker)(xell, id, XELL_PRESENT_START);
+    }
+}
+
+pub(crate) fn after_present() {
+    let Some((api, xell, id)) = xell_snapshot() else { return };
+    // SAFETY: live XeLL context; RUNNING lock is released before FFI call.
+    unsafe {
+        let _ = (api.xell_marker)(xell, id, XELL_PRESENT_END);
+    }
+    let mut guard = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(r) = guard.as_mut() {
+        r.present_id = next_present_id(r.present_id);
+    }
 }
 
 pub(crate) fn sleep() {
-    let guard = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(r) = guard.as_ref() {
-        let id = r.present_id;
-        // SAFETY: live XeLL context.
-        unsafe {
-            let _ = (r.api.xell_sleep)(r.xell, id);
-            let _ = (r.api.xell_marker)(r.xell, id, XELL_SIMULATION_START);
-        }
+    let Some((api, xell, id)) = xell_snapshot() else { return };
+    // SAFETY: live XeLL context; RUNNING lock is released before blocking sleep.
+    unsafe {
+        let _ = (api.xell_sleep)(xell, id);
     }
 }
 
 pub(crate) fn mark(place: u32) {
-    let guard = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(r) = guard.as_ref() {
-        let marker = match place {
-            0 => XELL_SIMULATION_START,
-            1 => XELL_SIMULATION_END,
-            2 => XELL_RENDERSUBMIT_START,
-            3 => XELL_RENDERSUBMIT_END,
-            4 => XELL_PRESENT_START,
-            _ => XELL_PRESENT_END,
-        };
-        // SAFETY: live XeLL context.
-        unsafe { let _ = (r.api.xell_marker)(r.xell, r.present_id, marker); }
+    let Some((api, xell, id)) = xell_snapshot() else { return };
+    let marker = match place {
+        0 => XELL_SIMULATION_START,
+        1 => XELL_SIMULATION_END,
+        2 => XELL_RENDERSUBMIT_START,
+        3 => XELL_RENDERSUBMIT_END,
+        4 => XELL_PRESENT_START,
+        _ => XELL_PRESENT_END,
+    };
+    // SAFETY: live XeLL context; RUNNING lock is released before FFI call.
+    unsafe {
+        let _ = (api.xell_marker)(xell, id, marker);
     }
 }
 
@@ -546,5 +569,181 @@ mod tests {
         assert_eq!(clamp_between(1, 1), 1);
         assert_eq!(clamp_between(3, 1), 1);
         assert_eq!(clamp_between(3, 3), 3);
+    }
+
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
+    static MARKER_LOG: Mutex<Vec<(u32, u32, bool)>> = Mutex::new(Vec::new());
+    static SLEEP_LOG: Mutex<Vec<(u32, bool)>> = Mutex::new(Vec::new());
+    static SLEEP_HOOK: Mutex<Option<Box<dyn Fn() + Send>>> = Mutex::new(None);
+
+    unsafe extern "C" fn stub_create(_: *mut c_void, _: *mut Handle) -> i32 { SUCCESS }
+    unsafe extern "C" fn stub_set_logging(_: Handle, _: u32, _: LogFn, _: *mut c_void) -> i32 { SUCCESS }
+    unsafe extern "C" fn stub_set_latency(_: Handle, _: Handle) -> i32 { SUCCESS }
+    unsafe extern "C" fn stub_init_from_desc(
+        _: Handle,
+        _: HWND,
+        _: *const DXGI_SWAP_CHAIN_DESC1,
+        _: *const c_void,
+        _: *mut c_void,
+        _: *mut c_void,
+        _: *const InitParams,
+    ) -> i32 {
+        SUCCESS
+    }
+    unsafe extern "C" fn stub_swap_chain_ptr(_: Handle, _: *const GUID, _: *mut *mut c_void) -> i32 { SUCCESS }
+    unsafe extern "C" fn stub_properties(_: Handle, _: *mut Properties) -> i32 { SUCCESS }
+    unsafe extern "C" fn stub_u32(_: Handle, _: u32) -> i32 { SUCCESS }
+    unsafe extern "C" fn stub_tag_resource(_: Handle, _: *mut c_void, _: u32, _: *const ResourceData) -> i32 { SUCCESS }
+    unsafe extern "C" fn stub_tag_constants(_: Handle, _: u32, _: *const FrameConstants) -> i32 { SUCCESS }
+    unsafe extern "C" fn stub_sleep_mode(_: Handle, _: *const SleepParams) -> i32 { SUCCESS }
+    unsafe extern "C" fn stub_destroy(_: Handle) -> i32 { SUCCESS }
+
+    unsafe extern "C" fn mock_xell_sleep(_: Handle, id: u32) -> i32 {
+        let unlocked = RUNNING.try_lock().is_ok();
+        SLEEP_LOG.lock().unwrap_or_else(|e| e.into_inner()).push((id, unlocked));
+        let hook = SLEEP_HOOK.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(hook) = hook {
+            hook();
+        }
+        SUCCESS
+    }
+
+    unsafe extern "C" fn mock_xell_marker(_: Handle, id: u32, marker: u32) -> i32 {
+        let unlocked = RUNNING.try_lock().is_ok();
+        MARKER_LOG.lock().unwrap_or_else(|e| e.into_inner()).push((id, marker, unlocked));
+        SUCCESS
+    }
+
+    static MOCK_API: Api = Api {
+        create: stub_create,
+        set_logging: stub_set_logging,
+        set_latency: stub_set_latency,
+        init_from_desc: stub_init_from_desc,
+        swap_chain_ptr: stub_swap_chain_ptr,
+        properties: stub_properties,
+        set_interpolated: stub_u32,
+        set_enabled: stub_u32,
+        tag_resource: stub_tag_resource,
+        tag_constants: stub_tag_constants,
+        set_present_id: stub_u32,
+        xell_create: stub_create,
+        xell_sleep_mode: stub_sleep_mode,
+        xell_sleep: mock_xell_sleep,
+        xell_marker: mock_xell_marker,
+        destroy: stub_destroy,
+        xell_destroy: stub_destroy,
+    };
+
+    struct RunningGuard;
+
+    impl RunningGuard {
+        fn install(present_id: u32) -> Self {
+            MARKER_LOG.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            SLEEP_LOG.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            *SLEEP_HOOK.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            let mut guard = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+            *guard = Some(Running {
+                fg: 0x10 as Handle,
+                xell: 0x20 as Handle,
+                api: &MOCK_API,
+                max_interpolated: 3,
+                current_interpolated: 1,
+                enabled: true,
+                present_id,
+                last_depth: None,
+                last_motion: None,
+            });
+            Self
+        }
+    }
+
+    impl Drop for RunningGuard {
+        fn drop(&mut self) {
+            *RUNNING.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            *SLEEP_HOOK.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+    }
+
+    #[test]
+    fn hooks_safely_noop_before_swap_chain_init() {
+        let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        *RUNNING.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        MARKER_LOG.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        SLEEP_LOG.lock().unwrap_or_else(|e| e.into_inner()).clear();
+
+        sleep();
+        mark(0);
+        before_present();
+        after_present();
+
+        assert!(SLEEP_LOG.lock().unwrap_or_else(|e| e.into_inner()).is_empty());
+        assert!(MARKER_LOG.lock().unwrap_or_else(|e| e.into_inner()).is_empty());
+    }
+
+    #[test]
+    fn sleep_releases_running_lock_and_omits_duplicate_simulation_start() {
+        let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _running = RunningGuard::install(7);
+
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        *SLEEP_HOOK.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(move || {
+            entered_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+        }));
+
+        let worker = std::thread::spawn(sleep);
+        entered_rx.recv().unwrap();
+
+        // Another thread can lock RUNNING without blocking while xell_sleep waits.
+        assert!(RUNNING.try_lock().is_ok());
+        resizing();
+
+        release_tx.send(()).unwrap();
+        worker.join().unwrap();
+
+        assert_eq!(*SLEEP_LOG.lock().unwrap_or_else(|e| e.into_inner()), vec![(7, true)]);
+        assert!(
+            MARKER_LOG.lock().unwrap_or_else(|e| e.into_inner()).is_empty(),
+            "sleep must not emit duplicate XELL_SIMULATION_START"
+        );
+    }
+
+    #[test]
+    fn present_hooks_emit_markers_and_advance_present_id_with_nonzero_wrap() {
+        let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _running = RunningGuard::install(1);
+
+        mark(0);
+        before_present();
+        assert_eq!(RUNNING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().unwrap().present_id, 1);
+
+        after_present();
+        assert_eq!(RUNNING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().unwrap().present_id, 2);
+
+        assert_eq!(
+            *MARKER_LOG.lock().unwrap_or_else(|e| e.into_inner()),
+            vec![
+                (1, XELL_SIMULATION_START, true),
+                (1, XELL_RENDERSUBMIT_END, true),
+                (1, XELL_PRESENT_START, true),
+                (1, XELL_PRESENT_END, true),
+            ]
+        );
+
+        RUNNING.lock().unwrap_or_else(|e| e.into_inner()).as_mut().unwrap().present_id = u32::MAX;
+        MARKER_LOG.lock().unwrap_or_else(|e| e.into_inner()).clear();
+
+        before_present();
+        after_present();
+        assert_eq!(RUNNING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().unwrap().present_id, 1);
+        assert_eq!(
+            *MARKER_LOG.lock().unwrap_or_else(|e| e.into_inner()),
+            vec![
+                (u32::MAX, XELL_RENDERSUBMIT_END, true),
+                (u32::MAX, XELL_PRESENT_START, true),
+                (u32::MAX, XELL_PRESENT_END, true),
+            ]
+        );
     }
 }

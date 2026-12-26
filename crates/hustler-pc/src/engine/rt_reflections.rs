@@ -9,8 +9,9 @@
 //!   forces `SR_UPSCALE = 0` (`+0x015E_B674`) across all reflection quality levels.
 //! - **`raw_reflections` (`LARP_RR_RAW`):** when DLSS Ray Reconstruction is enabled and ready,
 //!   bypasses the title's spatial reflection blur (`+0x01EE_D726`), enables full-detail reflections,
-//!   and applies `RAW` reflection tuning while RR actively denoises. Opt-in `LARP_TITLE_DENOISERS=0`
-//!   or `LARP_RR_RAW_NO_HISTORY=1` additionally applies `cut_each_frame` (`+0x0022_AF09`) and
+//!   and applies responsive `spatial = 0` `RR_LIGHT` reflection tuning while RR actively denoises.
+//!   Opt-in `LARP_TITLE_DENOISERS=0` or `LARP_RR_RAW_NO_HISTORY=1` (overridden by
+//!   `LARP_RR_RAW_KEEP_HISTORY=1`) additionally applies `cut_each_frame` (`+0x0022_AF09`) and
 //!   `no_screen_space` (`+0x0359_2879`).
 //! - **`rt_reflections` (`LARP_RT_ULTRA`):** live presets (`off`, `crisp`, `max`, `raw`, `rr_light`).
 
@@ -176,6 +177,8 @@ const RR_LIGHT: Tune = Tune {
     batch: 12,
     ls: STOCK_LS,
 };
+
+const RR_RAW_TUNE: Tune = Tune { spatial: 0, ..RR_LIGHT };
 
 #[derive(Clone, Copy, Debug)]
 struct StockGlobals {
@@ -374,12 +377,13 @@ unsafe fn restore_stock(base: usize, s: &StockGlobals) {
     }
 }
 
-fn tune_for(explicit_mode: u32, _raw_active: bool, _rr_denoising: bool) -> Option<Tune> {
+fn tune_for(explicit_mode: u32, raw_active: bool, rr_denoising: bool) -> Option<Tune> {
     match explicit_mode {
         1 => Some(CRISP),
         2 => Some(MAX),
         3 => Some(RAW),
         4 => Some(RR_LIGHT),
+        0 if raw_active && rr_denoising => Some(RR_RAW_TUNE),
         _ => None,
     }
 }
@@ -447,9 +451,38 @@ unsafe extern "C" fn on_sr_destroy(_regs: *mut larp_loader::callhook::Regs) {
     }
 }
 
-fn keep_history_env() -> bool {
-    let kh = std::env::var("LARP_RR_RAW_KEEP_HISTORY").ok();
-    matches!(kh.as_deref().map(str::trim), Some("1" | "on" | "true"))
+fn is_truthy(val: Option<&str>) -> bool {
+    matches!(
+        val.map(str::trim),
+        Some(s) if s.eq_ignore_ascii_case("1") || s.eq_ignore_ascii_case("on") || s.eq_ignore_ascii_case("true")
+    )
+}
+
+fn is_falsy(val: Option<&str>) -> bool {
+    matches!(
+        val.map(str::trim),
+        Some(s) if s.eq_ignore_ascii_case("0") || s.eq_ignore_ascii_case("off") || s.eq_ignore_ascii_case("false")
+    )
+}
+
+/// Decides whether `CUT_EACH_FRAME` / `NO_SCREEN_SPACE` should be applied under `raw_reflections`.
+/// Opt-in via `LARP_TITLE_DENOISERS=0` or `LARP_RR_RAW_NO_HISTORY=1`, always overridden by `LARP_RR_RAW_KEEP_HISTORY=1`.
+fn should_wipe_history_from(
+    keep_history: Option<&str>,
+    no_history: Option<&str>,
+    title_denoisers: Option<&str>,
+) -> bool {
+    if is_truthy(keep_history) {
+        return false;
+    }
+    is_truthy(no_history) || is_falsy(title_denoisers)
+}
+
+fn wipe_history_env() -> bool {
+    let keep = std::env::var("LARP_RR_RAW_KEEP_HISTORY").ok();
+    let no_hist = std::env::var("LARP_RR_RAW_NO_HISTORY").ok();
+    let title_den = std::env::var("LARP_TITLE_DENOISERS").ok();
+    should_wipe_history_from(keep.as_deref(), no_hist.as_deref(), title_den.as_deref())
 }
 
 fn no_ssr_env() -> bool {
@@ -515,7 +548,7 @@ pub(super) unsafe fn install(base: usize) -> Result<(), String> {
             Ok(()) => {
                 RAW_ARMED.store(true, Relaxed);
                 tracing::info!("RT reflections: raw reflections armed for DLSS Ray Reconstruction (spatial filter off)");
-                if !keep_history_env() {
+                if wipe_history_env() {
                     let cut_res = unsafe { super::change(base, CUT_EACH_FRAME.0, &CUT_EACH_FRAME.1, &CUT_EACH_FRAME.2, "cut_each_frame") };
                     let want_no_ssr = no_ssr_env();
                     let ss_res = if want_no_ssr {
@@ -529,7 +562,7 @@ pub(super) unsafe fn install(base: usize) -> Result<(), String> {
                         (c, s) => tracing::warn!(cut = ?c, screen_space = ?s, "RT reflections: partial Beer history bypass"),
                     }
                 } else {
-                    tracing::info!("RT reflections: keeping title reflection history (LARP_RR_RAW_KEEP_HISTORY=1)");
+                    tracing::info!("RT reflections: keeping title reflection history and SSR (opt-in wipe via LARP_RR_RAW_NO_HISTORY=1 or LARP_TITLE_DENOISERS=0)");
                 }
             }
             Err(why) => tracing::warn!("RT reflections: raw reflections skipped: {why}"),
@@ -562,12 +595,33 @@ mod tests {
     #[test]
     fn tune_selection_respects_explicit_mode_and_rr_raw() {
         assert_eq!(tune_for(0, false, false), None);
+        assert_eq!(tune_for(0, false, true), None);
         assert_eq!(tune_for(0, true, false), None);
-        assert_eq!(tune_for(0, true, true), None);
+        let rr_raw = tune_for(0, true, true).expect("raw + rr_denoising should select responsive RR_RAW_TUNE");
+        assert_eq!(rr_raw, RR_RAW_TUNE);
+        assert_eq!(rr_raw.spatial, 0);
+        assert_eq!(rr_raw.ramp, 2.0);
+        assert_eq!(rr_raw.min_blend, 0.25);
+        assert!(rr_raw.denoise);
         assert_eq!(tune_for(1, true, true), Some(CRISP));
         assert_eq!(tune_for(2, false, false), Some(MAX));
         assert_eq!(tune_for(3, false, false), Some(RAW));
         assert_eq!(tune_for(4, false, true), Some(RR_LIGHT));
+    }
+
+    #[test]
+    fn history_wipe_is_opt_in_and_keep_history_overrides() {
+        // Default: keep title temporal history and SSR.
+        assert!(!should_wipe_history_from(None, None, None));
+        assert!(!should_wipe_history_from(None, Some("0"), Some("1")));
+        // Opt-in via LARP_RR_RAW_NO_HISTORY=1 or LARP_TITLE_DENOISERS=0.
+        assert!(should_wipe_history_from(None, Some("1"), None));
+        assert!(should_wipe_history_from(None, Some("true"), None));
+        assert!(should_wipe_history_from(None, None, Some("0")));
+        assert!(should_wipe_history_from(None, None, Some("off")));
+        // LARP_RR_RAW_KEEP_HISTORY=1 always overrides opt-in wipe flags.
+        assert!(!should_wipe_history_from(Some("1"), Some("1"), Some("0")));
+        assert!(!should_wipe_history_from(Some("true"), Some("on"), Some("false")));
     }
 
     #[test]

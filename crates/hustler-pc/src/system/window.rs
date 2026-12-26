@@ -368,6 +368,17 @@ pub(crate) fn shows([width, height]: [u32; 2]) {
     PICTURE.store(u64::from(width) << 32 | u64::from(height), Release);
 }
 
+/// The inside size of `window` in pixels, if it is valid and non-empty.
+pub(crate) fn client_size(window: usize) -> Option<[u32; 2]> {
+    let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    // SAFETY: a plain query for a window handle; returns 0 if invalid.
+    if unsafe { GetClientRect(window as HWND, &mut rect) } == 0 {
+        return None;
+    }
+    let [w, h] = size(&rect);
+    (w > 0 && h > 0).then_some([w as u32, h as u32])
+}
+
 /// Whether pictures of this size are larger than its screen. (Windows then has to make them smaller itself.)
 pub(crate) fn larger_than_screen([width, height]: [u32; 2]) -> bool {
     let Some(window) = ours() else { return false };

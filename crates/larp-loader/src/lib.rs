@@ -34,6 +34,7 @@ mod after;
 mod relocate;
 mod replay;
 pub mod resolve;
+mod script_null;
 mod stacks;
 mod threads;
 mod thunks;
@@ -43,10 +44,17 @@ mod tls_watch;
 mod windows;
 
 pub use crash::{
-    before_a_crash_ends_it, locate, log_crash, log_crashes_to, note_title_output, report_crashes, report_unhandled,
+    before_a_crash_ends_it, locate, log_crash, log_crashes_to, note_title_output, report_unhandled,
     report_unhandled_crashes, tell_about_memory,
 };
 pub use parachute_guard::enable_parachute_guard;
+pub use script_null::install as install_script_null_guard;
+
+/// Installs the crash handlers and null-object script call recovery guard; call once before running title code.
+pub fn report_crashes() {
+    script_null::install();
+    crash::report_crashes();
+}
 pub use after::call_after;
 pub use detour::{DetourError, call_site, call_stub, detour, jump_site, near_data, patch, replace};
 pub use prepare::{PrepareError, PreparedImage, prepare};

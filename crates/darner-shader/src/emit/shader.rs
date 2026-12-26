@@ -534,6 +534,7 @@ impl Shader {
             None
         };
         self.m.pair_lanes(counter)?;
+        self.m.lane_pairs = true;
         self.threads = Some([group / 2, 1, 1]);
         self.wave_size = Some(32);
         self.flags |= flags::WAVE_OPS;
@@ -1020,10 +1021,19 @@ impl Shader {
         // validator compares the flags with what the code uses).
         let passes = super::shader_opt() & super::bitcode::opt::MODULE;
         if passes != 0 {
-            // (`SCAN` asks for a compute program that requires waves of 32.)
-            let wave32 = self.threads.is_some() && self.mesh.is_none() && self.wave_size == Some(32);
+            let ctx = super::bitcode::opt::OptContext {
+                is_compute: self.threads.is_some()
+                    && self.mesh.is_none()
+                    && self.geometry.is_none(),
+                is_mesh: self.mesh.is_some(),
+                threads: self.threads,
+                wave_size: self.wave_size,
+                host_wave: if super::host_uses_wave32() { 32 } else { 64 },
+                title_lds_dwords: self.lds_dwords,
+                total_lds_dwords: self.lds_dwords,
+            };
             self.m.set_no_helper_lanes(!self.pixel);
-            self.m.optimise_for(passes, wave32, super::host_amd());
+            self.m.optimise_for_ctx(passes, &ctx, super::host_amd());
             if super::lean() {
                 self.m.optimise_lean(u32::MAX, self.threads.is_some() && self.mesh.is_none());
                 self.m.lean_divide();

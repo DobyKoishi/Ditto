@@ -25,9 +25,13 @@ public static class SaveManagerService
         if (!Directory.Exists(savesDir)) return [];
 
         return new DirectoryInfo(savesDir)
-            .EnumerateFiles("*", SearchOption.TopDirectoryOnly)
+            .EnumerateFiles("*", SearchOption.AllDirectories)
             .OrderByDescending(f => f.LastWriteTimeUtc)
-            .Select(f => new SaveFileEntry(f.Name, f.FullName, f.Length, f.LastWriteTime))
+            .Select(f => new SaveFileEntry(
+                Path.GetRelativePath(savesDir, f.FullName),
+                f.FullName,
+                f.Length,
+                f.LastWriteTime))
             .ToList();
     }
 
@@ -74,7 +78,13 @@ public static class SaveManagerService
             DateTimeOffset.Now);
     }
 
-    public static SaveBackupEntry RestoreBackup(string dataDir, string backupPath)
+    public static SaveBackupEntry RestoreBackup(string dataDir, string backupPath) =>
+        RestoreBackup(dataDir, backupPath, copyDirectoryOverride: null);
+
+    internal static SaveBackupEntry RestoreBackup(
+        string dataDir,
+        string backupPath,
+        Action<string, string>? copyDirectoryOverride)
     {
         if (!Directory.Exists(backupPath))
         {
@@ -82,16 +92,65 @@ public static class SaveManagerService
         }
 
         var savesDir = GetSavesDirectory(dataDir);
+        if (IsSameOrSubPath(backupPath, savesDir))
+        {
+            throw new ArgumentException(
+                $"Backup directory cannot be the same as or inside the saves directory: {backupPath}",
+                nameof(backupPath));
+        }
+
         Directory.CreateDirectory(savesDir);
 
         // Always snapshot the current saves before overwriting them.
         var safetyBackup = CreateBackup(dataDir, "saves-backup-pre-restore");
 
-        foreach (var file in Directory.EnumerateFiles(savesDir, "*", SearchOption.TopDirectoryOnly))
+        var titleDir = GetTitleDataDirectory(dataDir);
+        var stagingDir = Path.Combine(titleDir, $".restore-stage-{Guid.NewGuid():N}");
+        var copyDir = copyDirectoryOverride ?? CopyDirectory;
+
+        try
         {
-            File.Delete(file);
+            // Stage the backup first so read/copy errors leave the live saves directory untouched.
+            copyDir(backupPath, stagingDir);
+
+            try
+            {
+                ClearDirectoryContents(savesDir);
+                copyDir(stagingDir, savesDir);
+            }
+            catch (Exception restoreEx)
+            {
+                try
+                {
+                    ClearDirectoryContents(savesDir);
+                    CopyDirectory(safetyBackup.FullPath, savesDir);
+                }
+                catch (Exception rollbackEx)
+                {
+                    throw new AggregateException(
+                        "Save restore failed and rollback from pre-restore backup also failed.",
+                        restoreEx,
+                        rollbackEx);
+                }
+
+                throw;
+            }
         }
-        CopyDirectory(backupPath, savesDir);
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(stagingDir))
+                {
+                    DeleteDirectoryForce(stagingDir);
+                }
+            }
+            catch
+            {
+                // Best-effort cleanup so staging removal never masks a restore exception.
+            }
+        }
+
         return safetyBackup;
     }
 
@@ -142,12 +201,106 @@ public static class SaveManagerService
         foreach (var (label, path) in candidates)
         {
             if (!Directory.Exists(path)) continue;
-            var files = new DirectoryInfo(path).EnumerateFiles("*", SearchOption.TopDirectoryOnly).ToList();
+            var files = new DirectoryInfo(path).EnumerateFiles("*", SearchOption.AllDirectories).ToList();
             var latest = files.Count > 0 ? files.Max(f => (DateTimeOffset?)f.LastWriteTime) : null;
             results.Add(new DiscoveredSaveFolder(label, path, files.Count, latest));
         }
 
         return results;
+    }
+
+    private static bool IsSameOrSubPath(string candidatePath, string basePath)
+    {
+        if (IsSameOrSubPathCore(candidatePath, basePath))
+        {
+            return true;
+        }
+
+        var resolvedCandidate = ResolveFinalPath(candidatePath);
+        var resolvedBase = ResolveFinalPath(basePath);
+        if (resolvedCandidate is not null && resolvedBase is not null)
+        {
+            return IsSameOrSubPathCore(resolvedCandidate, resolvedBase);
+        }
+
+        return false;
+    }
+
+    private static bool IsSameOrSubPathCore(string candidatePath, string basePath)
+    {
+        var comparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+
+        var normalizedCandidate = Path.TrimEndingDirectorySeparator(Path.GetFullPath(candidatePath));
+        var normalizedBase = Path.TrimEndingDirectorySeparator(Path.GetFullPath(basePath));
+
+        if (string.Equals(normalizedCandidate, normalizedBase, comparison))
+        {
+            return true;
+        }
+
+        var prefix = normalizedBase.EndsWith(Path.DirectorySeparatorChar)
+            ? normalizedBase
+            : normalizedBase + Path.DirectorySeparatorChar;
+        return normalizedCandidate.StartsWith(prefix, comparison);
+    }
+
+    private static string? ResolveFinalPath(string path)
+    {
+        try
+        {
+            if (!Directory.Exists(path))
+            {
+                return Path.GetFullPath(path);
+            }
+
+            var target = Directory.ResolveLinkTarget(path, returnFinalTarget: true);
+            return target?.FullName ?? Path.GetFullPath(path);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static void ClearDirectoryContents(string dirPath)
+    {
+        ClearReadOnlyAttribute(dirPath);
+
+        foreach (var file in Directory.EnumerateFiles(dirPath, "*", SearchOption.TopDirectoryOnly))
+        {
+            ClearReadOnlyAttribute(file);
+            File.Delete(file);
+        }
+
+        foreach (var subDir in Directory.EnumerateDirectories(dirPath, "*", SearchOption.TopDirectoryOnly))
+        {
+            DeleteDirectoryForce(subDir);
+        }
+    }
+
+    private static void DeleteDirectoryForce(string dirPath)
+    {
+        ClearReadOnlyAttribute(dirPath);
+
+        if ((File.GetAttributes(dirPath) & FileAttributes.ReparsePoint) != 0)
+        {
+            Directory.Delete(dirPath, recursive: false);
+            return;
+        }
+
+        ClearDirectoryContents(dirPath);
+        Directory.Delete(dirPath, recursive: false);
+    }
+
+    private static void ClearReadOnlyAttribute(string path)
+    {
+        var attrs = File.GetAttributes(path);
+        if ((attrs & FileAttributes.ReadOnly) != 0)
+        {
+            File.SetAttributes(path, attrs & ~FileAttributes.ReadOnly);
+        }
     }
 
     private static void CopyDirectory(string sourceDir, string destinationDir)
@@ -156,6 +309,10 @@ public static class SaveManagerService
         foreach (var file in Directory.EnumerateFiles(sourceDir, "*", SearchOption.TopDirectoryOnly))
         {
             var dest = Path.Combine(destinationDir, Path.GetFileName(file));
+            if (File.Exists(dest))
+            {
+                ClearReadOnlyAttribute(dest);
+            }
             File.Copy(file, dest, overwrite: true);
         }
         foreach (var sub in Directory.EnumerateDirectories(sourceDir))

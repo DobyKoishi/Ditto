@@ -176,9 +176,20 @@ fn apply_reflex() {
     }
 }
 
+fn resolve_startup_wish(wish: Wish, xess_started: bool) -> Wish {
+    if wish.generator == Generator::Xess && !xess_started {
+        let reflex = if wish.between > 0 && wish.reflex == 0 { 1 } else { wish.reflex };
+        Wish { reflex, between: wish.between, generator: Generator::Dlss }
+    } else {
+        wish
+    }
+}
+
 /// Whether Reflex is there in this run. It is from the start or never.
 pub(crate) fn there() -> bool {
-    if skodar_mode() {
+    if xess_mode() {
+        true
+    } else if skodar_mode() {
         skodar::reflex_ready()
     } else {
         PARTS.get().is_some()
@@ -203,19 +214,25 @@ fn generates() -> bool {
 /// Loads the library before there is a device. It is loaded even when Reflex and frame generation start off, so both can be
 /// switched on from the F10 menu later without a restart.
 pub(crate) fn start(program: &Path) {
-    let wish = Wish::now();
+    let initial = Wish::now();
+    let xess_started = initial.generator == Generator::Xess && xefg::start(program, initial.between);
+    let wish = resolve_startup_wish(initial, xess_started);
     BETWEEN.store(wish.between, Relaxed);
     REFLEX_WANTED.store(reflex_chosen(), Relaxed);
-    let _ = WISH.set(wish);
     match wish.generator {
-        Generator::Skodar => skodar::start(program, effective_reflex()),
-        Generator::Xess => {
-            if !xefg::start(program, wish.between) {
-                tracing::warn!("Streamline: XeSS FG unavailable; falling back to Streamline");
-                begin(program, wish);
-            }
+        Generator::Skodar => {
+            let _ = WISH.set(wish);
+            skodar::start(program, effective_reflex());
         }
-        Generator::Dlss => begin(program, wish),
+        Generator::Xess => {
+            let _ = WISH.set(wish);
+        }
+        Generator::Dlss => {
+            if initial.generator == Generator::Xess {
+                tracing::warn!("Streamline: XeSS FG unavailable; falling back to Streamline");
+            }
+            begin(program, wish);
+        }
     }
 }
 
@@ -627,6 +644,11 @@ static LAST: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
 
 /// A present of the window's comes next: its frame's number (0: there is none).
 pub(crate) fn before_present(size: [u32; 2], format: DXGI_FORMAT, buffers: u32) -> u64 {
+    if xess_mode() {
+        let (n, _) = numbers::presents();
+        xefg::before_present();
+        return n;
+    }
     if skodar_mode() {
         let (n, described) = numbers::presents();
         mark(n, abi::RENDER_SUBMIT_END);
@@ -650,6 +672,12 @@ pub(crate) fn before_present(size: [u32; 2], format: DXGI_FORMAT, buffers: u32) 
 
 /// It is over.
 pub(crate) fn after_present(n: u64) {
+    if xess_mode() {
+        if n != 0 {
+            xefg::after_present();
+        }
+        return;
+    }
     if skodar_mode() {
         if n != 0 {
             skodar::presented();
@@ -789,5 +817,33 @@ pub(crate) mod tests {
         for (planes, angle) in [([0.0, 10.0], 1.0), ([f32::NAN, 10.0], 1.0), ([0.1, 10.0], 0.0), ([0.1, 10.0], f32::NAN), ([5.0, 5.0], 1.0)] {
             assert!(projection(planes, angle, [16, 9], true).is_none(), "{planes:?} {angle}");
         }
+    }
+
+    #[test]
+    fn resolve_startup_wish_falls_back_to_dlss_with_reflex_when_xess_unavailable() {
+        let xess_fg = Wish { reflex: 0, between: 2, generator: Generator::Xess };
+        assert_eq!(
+            resolve_startup_wish(xess_fg, false),
+            Wish { reflex: 1, between: 2, generator: Generator::Dlss }
+        );
+        assert_eq!(resolve_startup_wish(xess_fg, true), xess_fg);
+
+        let xess_boost = Wish { reflex: 2, between: 1, generator: Generator::Xess };
+        assert_eq!(
+            resolve_startup_wish(xess_boost, false),
+            Wish { reflex: 2, between: 1, generator: Generator::Dlss }
+        );
+
+        let xess_off = Wish { reflex: 0, between: 0, generator: Generator::Xess };
+        assert_eq!(
+            resolve_startup_wish(xess_off, false),
+            Wish { reflex: 0, between: 0, generator: Generator::Dlss }
+        );
+
+        let dlss = Wish { reflex: 1, between: 1, generator: Generator::Dlss };
+        assert_eq!(resolve_startup_wish(dlss, false), dlss);
+
+        let skodar = Wish { reflex: 1, between: 1, generator: Generator::Skodar };
+        assert_eq!(resolve_startup_wish(skodar, false), skodar);
     }
 }

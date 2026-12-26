@@ -419,7 +419,7 @@ public static class AchievementService
         {
             var line = raw.TrimStart('\uFEFF').Trim();
             if (line.Length == 0 || line[0] == '#') continue;
-            var parts = line.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
+            var parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
             if (parts.Length < 2) continue;
             if (int.TryParse(parts[0], out var id) && int.TryParse(parts[1], out var pct) && id is > 0 and <= 4096)
             {

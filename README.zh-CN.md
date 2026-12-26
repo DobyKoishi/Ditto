@@ -7,7 +7,7 @@
 <p align="center">
   面向 Windows x64 的 Xbox Series 兼容层，自带原生 WinUI 3 桌面界面。
   <br />
-  <strong>v0.7.3</strong> · Windows 10/11 x64 · GPL-3.0-or-later · <a href="README.md">English</a>
+  <strong>v0.8.0</strong> · Windows 10/11 x64 · GPL-3.0-or-later · <a href="README.md">English</a>
 </p>
 
 <p align="center">
@@ -62,7 +62,7 @@ Ditto 用于在 Windows 10/11 x64 上原生运行受支持的 Xbox Series 游戏
 
 ## 下载与快速上手
 
-1. 前往 [Releases](https://github.com/DobyKoishi/Ditto/releases/latest) 下载 **`Ditto-v0.7.3-win-x64.zip`**（可配合 `SHA256SUMS.txt` 校验完整性）。
+1. 前往 [Releases](https://github.com/DobyKoishi/Ditto/releases/latest) 下载 **`Ditto-v0.8.0-win-x64.zip`**（可配合 `SHA256SUMS.txt` 校验完整性）。
 2. 解压到非 `Program Files` 目录（例如 `D:\Ditto\`）。
 3. 确保已安装 [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0)（Windows App Runtime 已随包自带）。
 4. 打开 `Ditto.exe`：
@@ -77,31 +77,15 @@ Ditto 用于在 Windows 10/11 x64 上原生运行受支持的 Xbox Series 游戏
 - **F9**：性能监控面板
 - **F10**：游戏内设置菜单
 
-## v0.7.3 更新内容
+## v0.8.0 更新内容
 
-- **新增 4K 16:10 等分辨率**：在运行核心与启动器中同步新增 `3840x2400`（4K+ 16:10）、`2880x1800`（2.8K 16:10）、`5120x2160`（5K 超宽 21:9）与 `3840x1080`（DFHD 32:9）。
-- **新增宽高比联动筛选与直白标注**：在 **显示** 页「输出分辨率」上方加入 **宽高比** 选择器（全部比例 / `16:9` / `16:10` / `21:9 / 24:10` / `32:9`），切换时自动筛选列表并匹配最接近的清晰度档位；分辨率选项直接标注档位与比例（如 `3840×2400 · 4K+ (16:10)`），旧配置 `default` 显示为 `跟随主机档位 (默认)`。
-- **精简并明确 DLSS 超分与 RR 预设**：移除模糊的「默认」以及多余的 `A`–`D`、`F`–`I`、`N`、`O` 超分预设，仅保留 `M (推荐 · 2代均衡)`、`L (超高性能优化)`、`K (1代 · 锐利)`、`J (1代 · 稳定)`、`E (旧版 CNN)`；`rr_preset` 将 `default` 明确标注为 `自动 (580+ 用 F，旧用 E)` 并按 `F` / `E` / `D` 排序说明。
+自 `v0.7.0` 起的完整更新记录请参阅 [CHANGELOG.md](CHANGELOG.md)。
 
-## v0.7.2 更新内容
-
-- **启动自动检查与一键原地更新**：每次启动自动检查 GitHub Releases（可在 **设置** 中开关），在右下角弹窗提示并展示对应语言的更新日志。下载发布包后自动对照 `SHA256SUMS.txt` 校验 SHA-256，保留用户配置、着色器/管线缓存和可选运行库进行原地解压，同步 `hustler_game.dll` 并自动重启 Ditto。
-- **修复相册灯箱闪烁与按钮重叠**：改为双缓冲淡入淡出切换，使用不透明深色背景避免底层内容透出，并将 `<` / `>` 切换按钮调整为独立三列布局以避免与照片重叠，同时新增 `1 / N` 计数显示。
-- **交互动画与 125% DPI 排版修复**：为画质预设和成就筛选加入滑动高亮指示器，平滑按钮与设置行的悬停/按压过渡，改善 OOBE 到主界面的切换衔接，区分危险操作按钮层级（如重置计时），并修复各页面在 125% 缩放下的对齐与截断问题。
-- **重做游戏内成就弹窗**：紧凑深色卡片布局，左侧显示按稀有度着色的徽章图标（铜 / 银 / 金 / 神话），中部为两行标题与描述，右侧显示成就点数标签。
-
-## v0.7.1 更新内容
-
-- **修复拍照模式 PNG 保存**：将 `XAppCaptureTakeScreenshotResult` 从 1028 字节修正为准确的 252 字节（`[u8; 250]` + `u16` 标志位），修复按下快门时的栈越界；等待 PNG 落盘后再返回结果，将 HDR10 PQ 转 sRGB 移至 `pc-picture` 工作线程避免阻塞呈现线程，补充 `R16G16B16A16_FLOAT` scRGB 回退，并在绘制 F9/F10 叠加层之前抓帧。
-- **检测旧版 `render.pack`**：在 **系统** 页读取 `HUSTLER2` 文件头的着色器程序数量，对低于 35,000 个程序的旧包提示通过 `ditto_packer.exe` 重建，以应用阴影瓦片屏障与图集修复、消除背景方块渲染错误。
-- **空闲零锁开销**：在每帧检查待处理截图队列前增加原子标志位，避免无截图请求时加锁。
-
-## v0.7.0 更新内容
-
-- **本地生成 `render.pack`（`core\ditto_packer.exe`）**：直接从玩家自己的游戏文件在本机一次性构建 `render.pack`（支持取消后断点续传，自动按 NVIDIA / AMD / Intel 传参），发布包不含游戏派生着色器，管线元数据压缩为 `core\render.pipelines.gz`（约 1.16 MB）。
-- **紧急贴图优先队列**：`views.bring(slot)` 等待的贴图会优先排到 CPU 布局与 GPU 拷贝队列最前（`to_the_front` / `Files::first`），改善快速转动视角时的卡顿且不增加显存抖动。
-- **双 `joined` 键支持**：同时兼容旧版 `FORMS` 哈希与 Darner 的 `blake3(n)` 编号键，确保本地生成的着色器包无缝匹配。
-- **首次引导自动构建与手动重建**：首次启动缺少 `hustler.exe` 或 `render.pack` 时自动构建（带进度、取消与重试，已存在则跳过），并在 **系统** 页提供状态查看与手动重建入口。
+- **帧率提升与 4 队列 D3D12 异步计算**：启用 4 条异步计算队列分担计算与光追加速结构任务，并优化 CPU 命令录制、图形 PSO 预热与帧内存分配。
+- **GPU 着色器优化（需重建 `render.pack`）**：新增多项 DXIL 编译器优化通道以及原始反射 / 水面光线循环规则。从旧版本升级的玩家请在 **系统 -> 生成着色器包**（或 `ditto_packer.exe`）中重建 `render.pack`。
+- **更清晰的 DLSS 光线重建反射**：首帧即启用原始追踪命中距离捕获，并激活镜面运动向量、粗糙度展宽与湿润表面处理，明显减少转镜头时的反射拖影与噪点。
+- **稳定性、显示与超分修复**：加入持久剔除管线、冗余模板拷贝消除、着色器编译内存保护与任务脚本空指针防护（另提供默认关闭的 `DARNER_INDIRECT_CLAMP=1` 供排障）；修复无边框 16:10 / 非匹配比例画面拉伸，修复 XeSS 帧生成死锁，并为实验性 DLSS 5 补全 D3D12 Enhanced Barriers。
+- **启动器与自更新加固**：自更新强制校验 SHA-256 并防护 Zip-Slip 解压，修复 `play.log` 与离线成就保存并发冲突，优化递归存档备份恢复。
 
 ## 核心功能
 
@@ -136,14 +120,14 @@ Ditto 用于在 Windows 10/11 x64 上原生运行受支持的 Xbox Series 游戏
 
 ## 核心特性概览
 
-- **超分辨率与神经渲染**：NVIDIA DLSS SR（预设 A 至 O）、AMD FSR、实验性 DLSS 5 神经渲染、CAS/RCAS 锐化。
-- **光追与反射**：DLSS 光线重建（580+ 驱动自动 Preset F 配合 `bilateral3` 命中距离滤波）、`raw_reflections`、`full_reflections`、`rt_reflections` 实时调校。
+- **超分辨率与神经渲染**：NVIDIA DLSS SR（预设 `M`、`L`、`K`、`J`、`E`）、AMD FSR、实验性 DLSS 5 神经渲染（含 D3D12 Enhanced Barriers）、CAS/RCAS 锐化。
+- **光追与反射**：完整 DLSS 光线重建（`u4` 镜面运动向量、首帧统一 `R16G16_FLOAT` 原始追踪命中距离捕获、`RR_TOKSVIG` 粗糙度展宽、`ORDERED_WET` 湿润涂层处理、580+ 驱动自动 Preset F 配合 `bilateral3` 命中距离滤波）、`raw_reflections`、`full_reflections`、`rt_reflections` 实时调校。
 - **帧生成**：NVIDIA Streamline（2x 至 4x）与 Intel XeSS 帧生成，配合 NVIDIA Reflex 与无 HUD 场景分离。
 - **关闭 ReBAR 回退**：不可用 `GPUUploadHeapSupported` 时自动回退至 `D3D12_HEAP_TYPE_CUSTOM`（经 PCIe 较慢，建议在 BIOS 开启 ReBAR）。
-- **超宽屏、16:10、HDR10 与过场黑边**：多比例自动 UI 缩放、原生 BT.2020 PQ HDR10 以及实时 `cutscene_bars` 开关。
+- **超宽屏、16:10、HDR10 与过场黑边**：多比例自动 UI 缩放与无边框居中黑边宽高比保护、原生 BT.2020 PQ HDR10 以及实时 `cutscene_bars` 开关。
 - **手柄与音频**：`bindings.ini` 改键、DualSense 自适应扳机、灯条、触控板、手柄扬声器（USB 与蓝牙 Opus）及蓝牙 3 kHz 触觉反馈。
 - **模组与 ReShade**：默认加载 `.asi`/`.dll` 原生模组并支持提前加载 ReShade（`LARP_RESHADE=0` 可关闭）。
-- **CPU 与内存优化**：AVX2/AVX-512 软件遮挡剔除（`LARP_OCCLUSION_OPT=1`）、按内存动态调整管线保留上限（8 GB `2048` 条，16 GB `3584` 条，32/64 GB 继续提升）及 DirectStorage 调度补丁。
+- **CPU、异步计算与内存优化**：4 队列 D3D12 异步计算路由、CPU 命令录制优化（100% 图形 PSO 预热、O(1) 分桶帧内存分配器、异步备用贴图堆补充）、AVX2/AVX-512 软件遮挡剔除（`LARP_OCCLUSION_OPT=1`）、按内存动态调整管线保留上限及 DirectStorage 调度补丁。
 
 ## 便携模式与数据安全
 
@@ -155,10 +139,10 @@ Ditto 用于在 Windows 10/11 x64 上原生运行受支持的 Xbox Series 游戏
 Ditto 在开发与调优过程中使用了或参考了以下开源项目与社区贡献，在此致谢：
 
 - [Hustler by CoinToss](https://github.com/codyrainy-bit/hustler-by-cointoss)（Hustler d137 基础运行核心与工程结构）
-- [VODKA](https://github.com/skuza-oss/vodka)（[镜像](https://git.gtahub.st/skuza/vodka)）（Raw/Full 反射思路、拍照模式命名规范、PS5 Pro 预设参考、启动器交互与显存估算）
-- [larp-more-better (LMB)](https://github.com/larp-more-better/larp-more-better)（`rtultra` 实时光追反射调校、离线成就格式与预设参考）
-- [Darner](https://git.gtahub.st/TrustNo1/Darner)（`darner-archive`、`darner-shader`、`darner-pack` 与 `shaders/replace` 本地 `render.pack` 生成器、`mouselook`、`menumouse`、`mnk`、`vi_patch`、提示字体挂钩、BCPack 一致性测试、PGO 辅助、`cvv`、`shapes`、`cutscene_bars`、`fsr`、`speaker`、蓝牙触觉、开发者模式着色器缓存保活、`reflection_tiles` 修复与呈现锁计时）
-- [Nerr](https://git.gtahub.st/Nerr/larp-nerr)（紧急贴图优先队列 `to_the_front` / `Files::first`、按槽位掩码缓存 `Run` 描述符、单次 `Create*View` + 拷贝、`pieces::committed` 快速路径、掉帧后均匀帧节拍与 NVIDIA DRS Resizable BAR 自动开启）
+- VODKA（Raw/Full 反射思路、拍照模式命名规范、PS5 Pro 预设参考、启动器交互与显存估算）
+- [larp-more-better (LMB)](https://github.com/larp-more-better/larp-more-better)（`rtultra` 实时光追反射调校、DXIL 优化通道、离线成就格式与预设参考）
+- [Darner](https://git.gtahub.st/TrustNo1/Darner)（`darner-archive`、`darner-shader`、`darner-pack` 与 `shaders/replace` 本地 `render.pack` 生成器、`mouselook`、`menumouse`、`mnk`、`vi_patch`、提示字体挂钩、BCPack 一致性测试、PGO 辅助、`cvv`、`shapes`、`cutscene_bars`、`fsr`、`speaker`、蓝牙触觉、开发者模式着色器缓存保活、`reflection_tiles` 修复呈现锁计时与稳定性/带宽套件）
+- [Nerr](https://git.gtahub.st/Nerr/larp-nerr)（紧急贴图优先队列 `to_the_front` / `Files::first`、按槽位掩码缓存 `Run` 描述符、单次 `Create*View` + 拷贝、`pieces::committed` 快速路径、掉帧后均匀帧节拍NVIDIA DRS Resizable BAR 自动开启与原始反射/水面光线循环规则）
 - [Fidelity Hustler](https://github.com/808squigg/Fidelity)（经 Nerr 移植：RT 地址冲突保留 `numbers.rs`、16 GB+ 显存启用的 `rt_room` BVH 预算扩展、`unheld` 视图挂死防护、AMD 玻璃预通道跳过、按可用内存限制管线编译线程、`Tex::refused()` 与更快设备移除上报）
 - [dualsense-ps5-parity](https://github.com/Chris346logo/dualsense-ps5-parity)（Chris346logo，DualSense 扬声器混音组方案）
 - [jaxe](https://github.com/MrEikka/jaxe)（MrEikka，Intel XeSS 帧生成交换链实现）

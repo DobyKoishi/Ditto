@@ -356,6 +356,9 @@ public static class RuntimeLaunchBuilder
     }
 
     public static ProcessStartInfo BuildCompileStartInfo(LauncherConfig config)
+        => BuildCompileStartInfo(config, Environment.ProcessorCount);
+
+    public static ProcessStartInfo BuildCompileStartInfo(LauncherConfig config, int processorCount)
     {
         var kind = DetectRuntimeKind(config.Paths.RuntimeExe);
         var runtimeRoot = GetRuntimeRoot(config.Paths.RuntimeExe);
@@ -385,7 +388,7 @@ public static class RuntimeLaunchBuilder
         psi.Environment["LARP_CONSOLE"] = NormalizeConsole(config.Launch.ConsoleProfile);
         psi.Environment["LARP_DSTORAGE_CACHE_GB"] = Math.Max(0, config.Launch.DStorageCacheGb).ToString();
 
-        var threads = Math.Clamp(config.Launch.CompileThreads, 1, Math.Max(1, Environment.ProcessorCount));
+        var threads = Math.Clamp(config.Launch.CompileThreads, 1, Math.Max(1, processorCount));
         psi.Environment["LARP_NO_MODS"] = "1";
         psi.Environment["LARP_DISPLAY_MODE"] = "borderless";
         psi.Environment["LARP_FRAME_RATE"] = "60";
@@ -464,6 +467,11 @@ public static class RuntimeLaunchBuilder
         if (settings.TryGetValue("resolution", out var res) && !IsDefault(res))
         {
             psi.Environment["LARP_RESOLUTION"] = res;
+        }
+
+        if (settings.TryGetValue("perf_overlay", out var perfOverlay) && !IsDefault(perfOverlay))
+        {
+            psi.Environment["LARP_PERF_OVERLAY"] = perfOverlay.Trim().ToLowerInvariant();
         }
 
         if (config.Launch.ParachuteGuard)
