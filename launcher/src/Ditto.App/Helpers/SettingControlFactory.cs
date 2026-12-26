@@ -54,7 +54,8 @@ public static class SettingControlFactory
             Margin = new Thickness(-8, 0, -8, 0),
             BorderThickness = new Thickness(1),
             BorderBrush = new SolidColorBrush(Colors.Transparent),
-            Background = new SolidColorBrush(Colors.Transparent)
+            Background = new SolidColorBrush(Colors.Transparent),
+            BackgroundTransition = new BrushTransition { Duration = TimeSpan.FromMilliseconds(140) }
         };
 
         var row = new Grid { ColumnSpacing = 14, MinHeight = 36 };

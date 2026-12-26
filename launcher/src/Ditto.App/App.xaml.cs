@@ -20,9 +20,10 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        var forceOobe = Environment.GetCommandLineArgs()
-            .Any(a => string.Equals(a, "--oobe", StringComparison.OrdinalIgnoreCase));
-        MainWindowInstance = new MainWindow(ViewModel, forceOobe);
+        var cmdArgs = Environment.GetCommandLineArgs();
+        var forceOobe = cmdArgs.Any(a => string.Equals(a, "--oobe", StringComparison.OrdinalIgnoreCase));
+        var previewUpdate = cmdArgs.Any(a => string.Equals(a, "--preview-update", StringComparison.OrdinalIgnoreCase));
+        MainWindowInstance = new MainWindow(ViewModel, forceOobe, previewUpdate);
         MainWindowInstance.Activate();
     }
 }

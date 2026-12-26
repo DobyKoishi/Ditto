@@ -20,6 +20,7 @@ public sealed partial class SavesPage : Page, ISearchTargetPage
         {
             _vm.Loc.PropertyChanged += OnLocChanged;
             RefreshView();
+            UiMotionHelper.StaggerEntrance(ProfilesCard, SavesActiveCard, BackupsCard, DiscoveredCard);
         };
         Unloaded += (_, _) => _vm.Loc.PropertyChanged -= OnLocChanged;
     }
@@ -50,11 +51,16 @@ public sealed partial class SavesPage : Page, ISearchTargetPage
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             row.Children.Add(new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.Medium });
-            var applyBtn = new Button { Content = _vm.Loc.Get("ApplyButton"), Padding = new Thickness(12, 4, 12, 4) };
+            var applyBtn = new Button { Content = _vm.Loc.Get("ApplyButton"), Style = SettingControlFactory.GetStyle("DittoSecondaryButtonStyle"), Padding = new Thickness(12, 4, 12, 4) };
             applyBtn.Click += (_, _) => _vm.LoadSavedProfile(name);
             Grid.SetColumn(applyBtn, 1);
 
-            var delBtn = new Button { Content = _vm.Loc.DeleteButton, Padding = new Thickness(12, 4, 12, 4) };
+            var delBtn = new Button
+            {
+                Content = _vm.Loc.DeleteButton,
+                Style = SettingControlFactory.GetStyle("DittoDangerButtonStyle"),
+                Padding = new Thickness(12, 4, 12, 4)
+            };
             delBtn.Click += (_, _) =>
             {
                 _vm.DeleteSavedProfile(name);
@@ -105,7 +111,7 @@ public sealed partial class SavesPage : Page, ISearchTargetPage
             });
             row.Children.Add(info);
 
-            var restoreBtn = new Button { Content = _vm.Loc.RestoreButton };
+            var restoreBtn = new Button { Content = _vm.Loc.RestoreButton, Style = SettingControlFactory.GetStyle("DittoSecondaryButtonStyle") };
             restoreBtn.Click += async (_, _) =>
             {
                 var dlg = new ContentDialog
@@ -145,7 +151,7 @@ public sealed partial class SavesPage : Page, ISearchTargetPage
             });
             row.Children.Add(info);
 
-            var useBtn = new Button { Content = _vm.Loc.Get("UseFolderButton") };
+            var useBtn = new Button { Content = _vm.Loc.Get("UseFolderButton"), Style = SettingControlFactory.GetStyle("DittoSecondaryButtonStyle") };
             useBtn.Click += (_, _) =>
             {
                 _vm.SwitchToSaveDataRoot(disc);

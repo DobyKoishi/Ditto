@@ -97,13 +97,12 @@
             <Button
                 x:Name="ThemeToggleButton"
                 Grid.Column="5"
+                Style="{StaticResource DittoSubtleButtonStyle}"
                 Click="ThemeToggleButton_Click"
                 Margin="8,0,6,0"
-                Padding="8,4"
-                CornerRadius="5"
+                Padding="8,5"
+                CornerRadius="6"
                 VerticalAlignment="Center"
-                Background="Transparent"
-                BorderThickness="0"
                 AutomationProperties.Name="Switch theme">
                 <FontIcon x:Name="ThemeIcon" Glyph="&#xE793;" FontSize="14" />
             </Button>
@@ -111,9 +110,10 @@
             <Button
                 x:Name="LangToggleButton"
                 Grid.Column="6"
+                Style="{StaticResource DittoSecondaryButtonStyle}"
                 Click="LangToggleButton_Click"
-                Padding="10,3"
-                CornerRadius="5"
+                Padding="10,4"
+                CornerRadius="6"
                 VerticalAlignment="Center"
                 FontSize="12"
                 FontWeight="SemiBold"
@@ -191,42 +191,166 @@
             <Frame x:Name="ContentFrame" Padding="0" Background="Transparent" />
         </NavigationView>
 
-        <!-- Non-reflow floating toast overlay (never pushes page layout) -->
-        <Border
-            x:Name="FloatingToast"
+        <!-- Non-reflow bottom-right overlay stack (Toast above Update Popup, never overlapping) -->
+        <StackPanel
             Grid.Row="1"
-            Style="{StaticResource DittoToastBorderStyle}"
             HorizontalAlignment="Right"
             VerticalAlignment="Bottom"
             Margin="0,0,24,20"
-            MaxWidth="440"
-            Visibility="Collapsed"
-            IsHitTestVisible="False">
-            <Grid ColumnSpacing="10">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <FontIcon x:Name="ToastIcon" Grid.Column="0" Glyph="&#xE73E;" FontSize="14" VerticalAlignment="Center" />
-                <TextBlock
-                    x:Name="ToastMessage"
-                    Grid.Column="1"
-                    FontSize="13"
-                    TextWrapping="Wrap"
-                    VerticalAlignment="Center" />
-                <Button
-                    x:Name="ToastCloseBtn"
-                    Grid.Column="2"
-                    Background="Transparent"
-                    BorderThickness="0"
-                    Padding="4,2"
-                    Click="ToastCloseBtn_Click"
-                    AutomationProperties.Name="Dismiss notification">
-                    <FontIcon Glyph="&#xE711;" FontSize="11" />
-                </Button>
-            </Grid>
-        </Border>
+            Spacing="10">
+            <Border
+                x:Name="FloatingToast"
+                Style="{StaticResource DittoToastBorderStyle}"
+                HorizontalAlignment="Right"
+                MaxWidth="440"
+                Visibility="Collapsed"
+                IsHitTestVisible="False">
+                <Grid ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <FontIcon x:Name="ToastIcon" Grid.Column="0" Glyph="&#xE73E;" FontSize="14" VerticalAlignment="Center" />
+                    <TextBlock
+                        x:Name="ToastMessage"
+                        Grid.Column="1"
+                        FontSize="13"
+                        TextWrapping="Wrap"
+                        VerticalAlignment="Center" />
+                    <Button
+                        x:Name="ToastCloseBtn"
+                        Grid.Column="2"
+                        Style="{StaticResource DittoSubtleButtonStyle}"
+                        Padding="4,2"
+                        Click="ToastCloseBtn_Click"
+                        AutomationProperties.Name="Dismiss notification">
+                        <FontIcon Glyph="&#xE711;" FontSize="11" />
+                    </Button>
+                </Grid>
+            </Border>
+
+            <Border
+                x:Name="UpdatePopupCard"
+                Width="376"
+                HorizontalAlignment="Right"
+                Background="{ThemeResource DittoCardElevatedBrush}"
+                BorderBrush="{ThemeResource DittoBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="10"
+                Padding="16,14"
+                Translation="0,0,24"
+                Visibility="Collapsed">
+                <Border.Shadow>
+                    <ThemeShadow />
+                </Border.Shadow>
+                <StackPanel Spacing="12">
+                    <Grid ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <FontIcon
+                            Grid.Column="0"
+                            Glyph="&#xE895;"
+                            FontSize="16"
+                            Foreground="{ThemeResource DittoAccentTextBrush}"
+                            VerticalAlignment="Center" />
+                        <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                            <TextBlock
+                                x:Name="UpdatePopupTitleText"
+                                FontSize="14"
+                                FontWeight="SemiBold"
+                                Foreground="{ThemeResource DittoTextPrimaryBrush}" />
+                            <TextBlock
+                                x:Name="UpdatePopupVersionText"
+                                FontSize="12"
+                                Foreground="{ThemeResource DittoTextSecondaryBrush}" />
+                        </StackPanel>
+                        <Button
+                            x:Name="UpdatePopupCloseBtn"
+                            Grid.Column="2"
+                            Style="{StaticResource DittoSubtleButtonStyle}"
+                            Padding="6,4"
+                            VerticalAlignment="Top"
+                            Click="UpdatePopupClose_Click"
+                            AutomationProperties.Name="Dismiss update notification">
+                            <FontIcon Glyph="&#xE711;" FontSize="11" />
+                        </Button>
+                    </Grid>
+
+                    <Border Height="1" Background="{ThemeResource DittoBorderBrush}" />
+
+                    <StackPanel Spacing="6">
+                        <TextBlock
+                            x:Name="UpdatePopupChangelogLabel"
+                            FontSize="11"
+                            FontWeight="SemiBold"
+                            Foreground="{ThemeResource DittoTextSecondaryBrush}" />
+                        <ScrollViewer MaxHeight="260" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <TextBlock
+                                x:Name="UpdatePopupChangelogText"
+                                FontSize="12.5"
+                                LineHeight="19"
+                                Margin="0,0,6,4"
+                                TextWrapping="Wrap"
+                                Foreground="{ThemeResource DittoTextPrimaryBrush}" />
+                        </ScrollViewer>
+                    </StackPanel>
+
+                    <StackPanel x:Name="UpdatePopupProgressPanel" Spacing="5" Visibility="Collapsed">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock
+                                x:Name="UpdatePopupStageText"
+                                Grid.Column="0"
+                                FontSize="11.5"
+                                Foreground="{ThemeResource DittoTextSecondaryBrush}"
+                                TextTrimming="CharacterEllipsis" />
+                            <TextBlock
+                                x:Name="UpdatePopupPctText"
+                                Grid.Column="1"
+                                FontSize="11.5"
+                                FontWeight="SemiBold"
+                                Foreground="{ThemeResource DittoTextPrimaryBrush}" />
+                        </Grid>
+                        <ProgressBar x:Name="UpdatePopupProgressBar" Minimum="0" Maximum="100" Height="6" />
+                    </StackPanel>
+
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                            <Button
+                                x:Name="UpdatePopupOpenReleaseBtn"
+                                Style="{StaticResource DittoSubtleButtonStyle}"
+                                FontSize="12"
+                                Padding="8,5"
+                                Click="UpdatePopupOpenRelease_Click" />
+                            <Button
+                                x:Name="UpdatePopupLaterBtn"
+                                Style="{StaticResource DittoSubtleButtonStyle}"
+                                FontSize="12"
+                                Padding="8,5"
+                                Click="UpdatePopupClose_Click" />
+                        </StackPanel>
+                        <Button
+                            x:Name="UpdatePopupInstallBtn"
+                            Grid.Column="1"
+                            Style="{StaticResource DittoAccentButtonStyle}"
+                            FontSize="12.5"
+                            Padding="16,7"
+                            Click="UpdatePopupInstall_Click" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+        </StackPanel>
         <!-- First-run native WinUI 3 OOBE wizard (full-bleed over titlebar) -->
         <controls:OobeOverlay
             x:Name="OobeHost"

@@ -14,7 +14,7 @@
                 </Grid.ColumnDefinitions>
 
                 <StackPanel Grid.Column="0" Spacing="16">
-                    <Border Style="{StaticResource DittoCardStyle}">
+                    <Border x:Name="FixesCard" Style="{StaticResource DittoCardStyle}">
                         <StackPanel Spacing="10">
                             <TextBlock Text="{Binding Loc.ControlsFixesSection}" Style="{StaticResource DittoSectionHeaderStyle}" />
                             <Border x:Name="SkipIntroRow" CornerRadius="6" Padding="8,2" Margin="-8,0,-8,0" BorderThickness="1" BorderBrush="Transparent">
@@ -34,10 +34,10 @@
                     <Border x:Name="DualSenseCard" Style="{StaticResource DittoCardStyle}">
                         <StackPanel Spacing="12">
                             <TextBlock Text="{Binding Loc.ControlsDualSenseSection}" Style="{StaticResource DittoSectionHeaderStyle}" />
-                            <ComboBox x:Name="DsInputCombo" Header="{Binding Loc.ControlsDsInput}" HorizontalAlignment="Stretch" MaxWidth="280" HorizontalContentAlignment="Left" SelectionChanged="DsInputCombo_SelectionChanged" />
+                            <ComboBox x:Name="DsInputCombo" Header="{Binding Loc.ControlsDsInput}" HorizontalAlignment="Stretch" SelectionChanged="DsInputCombo_SelectionChanged" />
                             <ToggleSwitch x:Name="DsTriggersToggle" Header="{Binding Loc.ControlsDsTriggers}" Toggled="LaunchToggle_Toggled" />
                             <ToggleSwitch x:Name="DsHapticsToggle" Header="{Binding Loc.ControlsDsHaptics}" Toggled="LaunchToggle_Toggled" />
-                            <ComboBox x:Name="DsSpeakerCombo" HorizontalAlignment="Stretch" MaxWidth="280" SelectionChanged="DsSpeakerCombo_SelectionChanged" />
+                            <ComboBox x:Name="DsSpeakerCombo" HorizontalAlignment="Stretch" SelectionChanged="DsSpeakerCombo_SelectionChanged" />
                             <StackPanel Spacing="4">
                                 <TextBlock x:Name="DsSpeakerVolHeader" FontSize="13" FontWeight="Medium" />
                                 <Grid ColumnSpacing="10">
@@ -76,7 +76,7 @@
                         </StackPanel>
                     </Border>
 
-                    <Border Style="{StaticResource DittoCardStyle}">
+                    <Border x:Name="ActionBindingsCard" Style="{StaticResource DittoCardStyle}">
                         <StackPanel Spacing="12">
                             <TextBlock Text="{Binding Loc.ControlsKeybindsSection}" Style="{StaticResource DittoSectionHeaderStyle}" />
                             <StackPanel x:Name="ActionBindingsPanel" Spacing="8" />

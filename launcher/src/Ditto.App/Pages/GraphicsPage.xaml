@@ -2,22 +2,28 @@
     x:Class="Ditto.App.Pages.GraphicsPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <Grid Padding="28,20,28,20" HorizontalAlignment="Stretch">
-        <Grid MaxWidth="1240" HorizontalAlignment="Stretch" ColumnSpacing="20">
+    <Grid Padding="22,16,22,16" HorizontalAlignment="Stretch">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0" Text="{Binding Loc.GraphicsTitle}" Style="{StaticResource DittoPageTitleStyle}" MaxWidth="1240" HorizontalAlignment="Stretch" Margin="0,0,0,14" />
+
+        <Grid Grid.Row="1" MaxWidth="1240" HorizontalAlignment="Stretch" ColumnSpacing="16">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="308" />
+                <ColumnDefinition Width="268" />
             </Grid.ColumnDefinitions>
 
             <!-- Scrollable Left Settings Column -->
-            <ScrollViewer x:Name="MainScroll" Grid.Column="0" VerticalScrollBarVisibility="Visible" Padding="0,0,10,12">
-                <StackPanel Spacing="16">
-                    <TextBlock Text="{Binding Loc.GraphicsTitle}" Style="{StaticResource DittoPageTitleStyle}" />
+            <ScrollViewer x:Name="MainScroll" Grid.Column="0" VerticalScrollBarVisibility="Auto" Padding="0,0,10,12">
+                <StackPanel Spacing="14">
 
-                    <!-- Preset Strip: fixed heights, solid Crimson active fill -->
-                    <Border x:Name="PresetStripCard" Style="{StaticResource DittoCardStyle}" Padding="16">
-                        <StackPanel Spacing="12">
-                            <Grid ColumnSpacing="8">
+                    <!-- Preset Strip: fixed heights, sliding Crimson active indicator -->
+                    <Border x:Name="PresetStripCard" Style="{StaticResource DittoCardStyle}" Padding="14">
+                        <StackPanel Spacing="10">
+                            <Grid ColumnSpacing="6">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
@@ -25,37 +31,49 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0" Text="{Binding Loc.PresetsTitle}" Style="{StaticResource DittoSectionHeaderStyle}" VerticalAlignment="Center" />
-                                <Button x:Name="AutoConfigBtn" Grid.Column="1" Content="Auto-configure" Click="AutoConfig_Click" FontSize="12" Padding="10,5" />
-                                <Button Grid.Column="2" Content="{Binding Loc.TrimToFitButton}" Click="TrimToFit_Click" FontSize="12" Padding="10,5" />
-                                <Button Grid.Column="3" Content="{Binding Loc.UndoButton}" IsEnabled="{Binding CanUndoPreset}" Click="Undo_Click" FontSize="12" Padding="10,5" />
+                                <Button x:Name="AutoConfigBtn" Grid.Column="1" Style="{StaticResource DittoSecondaryButtonStyle}" Content="Auto-configure" Click="AutoConfig_Click" FontSize="11.5" Padding="8,4" />
+                                <Button Grid.Column="2" Style="{StaticResource DittoSecondaryButtonStyle}" Content="{Binding Loc.TrimToFitButton}" Click="TrimToFit_Click" FontSize="11.5" Padding="8,4" />
+                                <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <Border Width="1" Height="16" Background="{ThemeResource DittoBorderBrush}" VerticalAlignment="Center" />
+                                    <Button Style="{StaticResource DittoSubtleButtonStyle}" Content="{Binding Loc.UndoButton}" IsEnabled="{Binding CanUndoPreset}" Click="Undo_Click" FontSize="11.5" Padding="8,4" />
+                                </StackPanel>
                             </Grid>
 
-                            <Grid ColumnSpacing="6">
+                            <Grid x:Name="PresetButtonsGrid" ColumnSpacing="4" SizeChanged="PresetButtonsGrid_SizeChanged">
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="0.9*" />
-                                    <ColumnDefinition Width="0.9*" />
-                                    <ColumnDefinition Width="1.8*" />
-                                    <ColumnDefinition Width="0.9*" />
+                                    <ColumnDefinition Width="1*" />
+                                    <ColumnDefinition Width="1*" />
+                                    <ColumnDefinition Width="2.05*" />
+                                    <ColumnDefinition Width="0.95*" />
                                     <ColumnDefinition Width="0.85*" />
                                 </Grid.ColumnDefinitions>
-                                <Button x:Name="BtnSeriesS" Grid.Column="0" Height="36" Content="Series S" Tag="series_s" Click="Preset_Click" HorizontalAlignment="Stretch" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" Padding="8,0" FontSize="12" />
-                                <Button x:Name="BtnSeriesX" Grid.Column="1" Height="36" Content="Series X" Tag="series_x" Click="Preset_Click" HorizontalAlignment="Stretch" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" Padding="8,0" FontSize="12" />
-                                <Button x:Name="BtnSeriesXAdv" Grid.Column="2" Height="36" Content="Series X Advanced" Tag="series_x_advanced" Click="Preset_Click" HorizontalAlignment="Stretch" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" Padding="8,0" FontSize="12" />
-                                <Button x:Name="BtnPs5Pro" Grid.Column="3" Height="36" Content="PS5 Pro" Tag="ps5_pro" Click="Preset_Click" HorizontalAlignment="Stretch" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" Padding="8,0" FontSize="12" />
-                                <Button x:Name="BtnCustom" Grid.Column="4" Height="36" Content="Custom" Tag="custom" Click="Preset_Click" HorizontalAlignment="Stretch" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" Padding="8,0" FontSize="12" />
+                                <Border
+                                    x:Name="PresetActiveIndicator"
+                                    Grid.ColumnSpan="5"
+                                    HorizontalAlignment="Left"
+                                    VerticalAlignment="Stretch"
+                                    CornerRadius="6"
+                                    Background="{ThemeResource DittoAccentBrush}"
+                                    IsHitTestVisible="False"
+                                    Visibility="Collapsed" />
+                                <Button x:Name="BtnSeriesS" Grid.Column="0" Height="34" Content="Series S" Tag="series_s" Click="Preset_Click" HorizontalAlignment="Stretch" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" Padding="4,0" FontSize="11.5" />
+                                <Button x:Name="BtnSeriesX" Grid.Column="1" Height="34" Content="Series X" Tag="series_x" Click="Preset_Click" HorizontalAlignment="Stretch" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" Padding="4,0" FontSize="11.5" />
+                                <Button x:Name="BtnSeriesXAdv" Grid.Column="2" Height="34" Content="Series X Advanced" Tag="series_x_advanced" Click="Preset_Click" HorizontalAlignment="Stretch" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" Padding="4,0" FontSize="11.5" />
+                                <Button x:Name="BtnPs5Pro" Grid.Column="3" Height="34" Content="PS5 Pro" Tag="ps5_pro" Click="Preset_Click" HorizontalAlignment="Stretch" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" Padding="4,0" FontSize="11.5" />
+                                <Button x:Name="BtnCustom" Grid.Column="4" Height="34" Content="Custom" Tag="custom" Click="Preset_Click" HorizontalAlignment="Stretch" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" Padding="4,0" FontSize="11.5" />
                             </Grid>
                         </StackPanel>
                     </Border>
 
                     <!-- Dynamic Category Lists -->
-                    <StackPanel x:Name="CategoriesPanel" Spacing="16" />
+                    <StackPanel x:Name="CategoriesPanel" Spacing="14" />
                 </StackPanel>
             </ScrollViewer>
 
             <!-- Stationary Right Inspector Rail (outside ScrollViewer -> never jumps!) -->
-            <StackPanel Grid.Column="1" Spacing="14" VerticalAlignment="Top" Margin="0,48,0,0">
-                <Border Style="{StaticResource DittoCardStyle}" Padding="18">
-                    <StackPanel Spacing="10">
+            <StackPanel Grid.Column="1" Spacing="14" VerticalAlignment="Top">
+                <Border x:Name="InspectorCard" Style="{StaticResource DittoCardStyle}" Padding="18">
+                    <StackPanel x:Name="InspectorBodyStack" Spacing="10">
                         <TextBlock Text="{Binding InspectedLabel}" Style="{StaticResource DittoSectionHeaderStyle}" TextWrapping="Wrap" />
                         <TextBlock Text="{Binding InspectedDescription}" Style="{StaticResource DittoSubtitleStyle}" />
 
@@ -88,7 +106,7 @@
                     </StackPanel>
                 </Border>
 
-                <Border Style="{StaticResource DittoCardStyle}" Padding="18">
+                <Border x:Name="InspectorVramCard" Style="{StaticResource DittoCardStyle}" Padding="18">
                     <StackPanel Spacing="6">
                         <TextBlock Text="{Binding Loc.HomeVramCardTitle}" Style="{StaticResource DittoSectionHeaderStyle}" />
                         <TextBlock Text="{Binding VramRangeText}" FontSize="18" FontWeight="SemiBold" Style="{StaticResource DittoPrimaryTextStyle}" />

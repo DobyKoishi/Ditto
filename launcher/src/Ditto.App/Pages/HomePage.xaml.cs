@@ -23,7 +23,8 @@ public sealed partial class HomePage : Page, ISearchTargetPage
             _vm.PropertyChanged += OnVmChanged;
             _vm.Loc.PropertyChanged += OnLocChanged;
             RefreshAll();
-            UiMotionHelper.StaggerEntrance(LaunchCard, VramCard);
+            UiMotionHelper.StaggerEntrance(LaunchCard, PresetsCard, VramCard, HardwareCard, PreflightCard);
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => UpdatePresetIndicator(animate: false));
         };
         Unloaded += (_, _) =>
         {
@@ -49,7 +50,9 @@ public sealed partial class HomePage : Page, ISearchTargetPage
         switch (e.PropertyName)
         {
             case nameof(MainViewModel.ActivePresetId):
-                UpdatePresetButtons();
+                UpdatePresetButtons(animate: true);
+                UiMotionHelper.FadeSlideIn(VramRangeTextBlock, fromY: 4, durationMs: 160);
+                UiMotionHelper.FadeSlideIn(VramStatusTextBlock, fromY: 4, durationMs: 160);
                 break;
             case nameof(MainViewModel.VramEstimate):
                 UpdateVramBar();
@@ -71,7 +74,7 @@ public sealed partial class HomePage : Page, ISearchTargetPage
     {
         UpdateLaunchControls();
         UpdatePresetLabels();
-        UpdatePresetButtons();
+        UpdatePresetButtons(animate: false);
         UpdateVramBar();
         UpdateSystemOverview();
     }
@@ -98,18 +101,43 @@ public sealed partial class HomePage : Page, ISearchTargetPage
         PresetProSub.Text = _vm.Loc.IsChinese ? "超高反射与阴影" : "Ultra RT & vol.";
     }
 
-    private void UpdatePresetButtons()
+    private void UpdatePresetButtons(bool animate = false)
     {
         SetPresetButton(PresetSeriesSBtn, PresetSTitle, PresetSSub, PresetCatalog.SeriesSId);
         SetPresetButton(PresetSeriesXBtn, PresetXTitle, PresetXSub, PresetCatalog.SeriesXId);
         SetPresetButton(PresetSeriesXAdvBtn, PresetXAdvTitle, PresetXAdvSub, PresetCatalog.SeriesXAdvancedId);
         SetPresetButton(PresetPs5ProBtn, PresetProTitle, PresetProSub, PresetCatalog.Ps5ProId);
+        UpdatePresetIndicator(animate);
+    }
+
+    private void PresetButtonsGrid_SizeChanged(object sender, SizeChangedEventArgs e) => UpdatePresetIndicator(animate: false);
+
+    private void UpdatePresetIndicator(bool animate)
+    {
+        Button? activeBtn = _vm.ActivePresetId?.ToLowerInvariant() switch
+        {
+            PresetCatalog.SeriesSId => PresetSeriesSBtn,
+            PresetCatalog.SeriesXId => PresetSeriesXBtn,
+            PresetCatalog.SeriesXAdvancedId => PresetSeriesXAdvBtn,
+            PresetCatalog.Ps5ProId => PresetPs5ProBtn,
+            _ => null
+        };
+        if (activeBtn is null)
+        {
+            PresetActiveIndicator.Visibility = Visibility.Collapsed;
+            return;
+        }
+        UiMotionHelper.ApplySlidingIndicator(PresetActiveIndicator, activeBtn, PresetButtonsGrid, animate, durationMs: 220);
     }
 
     private void SetPresetButton(Button btn, TextBlock title, TextBlock sub, string id)
     {
         var active = string.Equals(_vm.ActivePresetId, id, StringComparison.OrdinalIgnoreCase);
-        SettingControlFactory.ApplyPresetButtonVisual(btn, active);
+        var styleKey = active ? "DittoPresetSlotActiveButtonStyle" : "DittoPresetSlotButtonStyle";
+        if (SettingControlFactory.GetStyle(styleKey) is Style style)
+        {
+            btn.Style = style;
+        }
         if (active)
         {
             title.Foreground = new SolidColorBrush(Colors.White);
@@ -244,7 +272,21 @@ public sealed partial class HomePage : Page, ISearchTargetPage
     private void UndoPreset_Click(object sender, RoutedEventArgs e) => _vm.UndoPreset();
     private void TrimToFit_Click(object sender, RoutedEventArgs e) => _vm.ApplyTrimToFit();
     private async void RefreshSystem_Click(object sender, RoutedEventArgs e) => await _vm.RefreshSystemAsync();
-    private void ResetPlaytime_Click(object sender, RoutedEventArgs e) => _vm.ResetPlaytime();
+    private async void ResetPlaytime_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new ContentDialog
+        {
+            Title = _vm.Loc.Get("HomeResetPlaytimeConfirmTitle"),
+            Content = _vm.Loc.Get("HomeResetPlaytimeConfirmBody"),
+            PrimaryButtonText = _vm.Loc.Get("HomeResetPlaytime"),
+            CloseButtonText = _vm.Loc.Get("CancelButton"),
+            XamlRoot = XamlRoot
+        };
+        if (await dlg.ShowAsync() == ContentDialogResult.Primary)
+        {
+            _vm.ResetPlaytime();
+        }
+    }
     private void OpenSettings_Click(object sender, RoutedEventArgs e) => App.MainWindowInstance?.NavigateTo("settings");
     private void OpenSaves_Click(object sender, RoutedEventArgs e) => MainViewModel.OpenDirectoryInExplorer(_vm.ActiveSavesPath);
     private void OpenLogs_Click(object sender, RoutedEventArgs e) => MainViewModel.OpenDirectoryInExplorer(RuntimeLaunchBuilder.GetLogDirectory(_vm.Config));

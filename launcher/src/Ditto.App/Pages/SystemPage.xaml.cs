@@ -24,6 +24,7 @@ public sealed partial class SystemPage : Page, ISearchTargetPage
             _vm.Loc.PropertyChanged += OnLocChanged;
             _vm.RefreshRuntimeLibraries();
             RefreshAll();
+            UiMotionHelper.StaggerEntrance(RuntimeLibsCard, UpdateCard, HealthChecksCard, CompileCard, AdvancedCard, LogsCard);
         };
         Unloaded += (_, _) =>
         {
@@ -77,6 +78,7 @@ public sealed partial class SystemPage : Page, ISearchTargetPage
             case nameof(MainViewModel.IsCheckingUpdates):
             case nameof(MainViewModel.IsDownloadingUpdate):
             case nameof(MainViewModel.UpdateDownloadPercent):
+            case nameof(MainViewModel.UpdateStageText):
                 RenderUpdateSection();
                 break;
             case nameof(MainViewModel.IsCompiling):
@@ -277,6 +279,7 @@ public sealed partial class SystemPage : Page, ISearchTargetPage
                 var folderBtn = new Button
                 {
                     Content = _vm.Loc.Get("OpenFolderButton"),
+                    Style = SettingControlFactory.GetStyle("DittoSubtleButtonStyle"),
                     FontSize = 12,
                     Padding = new Thickness(10, 5, 10, 5)
                 };
@@ -300,15 +303,11 @@ public sealed partial class SystemPage : Page, ISearchTargetPage
                 var dlBtn = new Button
                 {
                     Content = status.IsInstalled ? _vm.Loc.Get("RtReinstallButton") : _vm.Loc.Get("RtDownloadButton"),
+                    Style = SettingControlFactory.GetStyle(status.IsInstalled ? "DittoSecondaryButtonStyle" : "DittoAccentButtonStyle"),
                     FontSize = 12,
                     Padding = new Thickness(12, 5, 12, 5),
                     IsEnabled = !_vm.IsDownloadingRuntime
                 };
-                if (!status.IsInstalled && Application.Current.Resources.TryGetValue("DittoAccentButtonStyle", out var accObj) && accObj is Style accStyle)
-                {
-                    dlBtn.Style = accStyle;
-                    dlBtn.Padding = new Thickness(12, 5, 12, 5);
-                }
                 dlBtn.Click += async (_, _) => await _vm.DownloadRuntimeLibraryAsync(spec.Id);
                 actions.Children.Add(dlBtn);
             }
@@ -317,6 +316,7 @@ public sealed partial class SystemPage : Page, ISearchTargetPage
                 var siteBtn = new Button
                 {
                     Content = _vm.Loc.Get("RtOfficialSiteButton"),
+                    Style = SettingControlFactory.GetStyle("DittoSecondaryButtonStyle"),
                     FontSize = 12,
                     Padding = new Thickness(12, 5, 12, 5)
                 };
@@ -353,9 +353,9 @@ public sealed partial class SystemPage : Page, ISearchTargetPage
 
     private void RenderUpdateSection()
     {
-        CheckUpdatesBtn.IsEnabled = !_vm.IsCheckingUpdates;
+        CheckUpdatesBtn.IsEnabled = !_vm.IsCheckingUpdates && !_vm.IsDownloadingUpdate;
         OpenReleaseBtn.Content = _vm.Loc.Get("UpdateOpenRelease");
-        DownloadUpdateBtn.Content = _vm.Loc.Get("UpdateDownloadButton");
+        DownloadUpdateBtn.Content = _vm.Loc.Get("UpdateInstallButton");
 
         var res = _vm.UpdateResult;
         OpenReleaseBtn.Visibility = res?.ReleaseUrl is { Length: > 0 } && res.Status != UpdateCheckStatus.Error
@@ -366,7 +366,8 @@ public sealed partial class SystemPage : Page, ISearchTargetPage
             : Visibility.Collapsed;
         DownloadUpdateBtn.IsEnabled = !_vm.IsDownloadingUpdate;
 
-        UpdateProgressBar.Visibility = _vm.IsDownloadingUpdate ? Visibility.Visible : Visibility.Collapsed;
+        UpdateProgressPanel.Visibility = _vm.IsDownloadingUpdate ? Visibility.Visible : Visibility.Collapsed;
+        UpdateStageText.Text = _vm.UpdateStageText;
         UpdateProgressBar.Value = _vm.UpdateDownloadPercent;
     }
 
@@ -452,7 +453,13 @@ public sealed partial class SystemPage : Page, ISearchTargetPage
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             g.Children.Add(new TextBlock { Text = $"{row.Key} = {row.Value}", FontFamily = new FontFamily("Consolas"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
-            var del = new Button { Content = _vm.Loc.DeleteButton, Padding = new Thickness(10, 3, 10, 3), FontSize = 11 };
+            var del = new Button
+            {
+                Content = _vm.Loc.DeleteButton,
+                Style = SettingControlFactory.GetStyle("DittoDangerButtonStyle"),
+                Padding = new Thickness(10, 3, 10, 3),
+                FontSize = 11
+            };
             del.Click += (_, _) =>
             {
                 _vm.RemoveEnvVar(row.Key);
@@ -465,12 +472,12 @@ public sealed partial class SystemPage : Page, ISearchTargetPage
     }
 
     private void RefreshRuntimeLibs_Click(object sender, RoutedEventArgs e) => _vm.RefreshRuntimeLibraries();
-    private async void CheckUpdates_Click(object sender, RoutedEventArgs e) => await _vm.CheckForUpdatesAsync();
+    private async void CheckUpdates_Click(object sender, RoutedEventArgs e) => await _vm.CheckForUpdatesAsync(showToast: true, showPopupIfAvailable: true);
     private void OpenRelease_Click(object sender, RoutedEventArgs e)
     {
         if (_vm.UpdateResult?.ReleaseUrl is { Length: > 0 } url) MainViewModel.OpenUri(url);
     }
-    private async void DownloadUpdate_Click(object sender, RoutedEventArgs e) => await _vm.DownloadUpdateAssetAsync();
+    private async void DownloadUpdate_Click(object sender, RoutedEventArgs e) => await _vm.InstallUpdateAsync();
     private async void RefreshHealth_Click(object sender, RoutedEventArgs e) => await _vm.RefreshSystemAsync();
 
     private async void PreviewCommand_Click(object sender, RoutedEventArgs e)

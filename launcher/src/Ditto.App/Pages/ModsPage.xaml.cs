@@ -19,6 +19,7 @@ public sealed partial class ModsPage : Page, ISearchTargetPage
         {
             _vm.Loc.PropertyChanged += OnLocChanged;
             RefreshView();
+            UiMotionHelper.StaggerEntrance(ModsOptionsCard, ModsEmptyCard, ModsListPanel);
         };
         Unloaded += (_, _) => _vm.Loc.PropertyChanged -= OnLocChanged;
     }

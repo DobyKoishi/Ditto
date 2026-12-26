@@ -3,8 +3,8 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <ScrollViewer VerticalScrollBarVisibility="Visible" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
-        <Grid Padding="28,20,28,28" HorizontalAlignment="Stretch">
-            <StackPanel Spacing="18" MaxWidth="1240" HorizontalAlignment="Stretch">
+        <Grid Padding="28,16,28,22" HorizontalAlignment="Stretch">
+            <StackPanel Spacing="14" MaxWidth="1240" HorizontalAlignment="Stretch">
 
             <InfoBar
                 x:Name="MissingPathBar"
@@ -60,6 +60,7 @@
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                         <Button
                             x:Name="QuickCompileButton"
+                            Style="{StaticResource DittoSecondaryButtonStyle}"
                             Height="40"
                             Padding="16,0"
                             VerticalContentAlignment="Center"
@@ -86,7 +87,7 @@
             </Border>
 
             <!-- Four Quality Presets Selector -->
-            <Border Style="{StaticResource DittoCardStyle}">
+            <Border x:Name="PresetsCard" Style="{StaticResource DittoCardStyle}">
                 <StackPanel Spacing="12">
                     <Grid ColumnSpacing="8">
                         <Grid.ColumnDefinitions>
@@ -95,18 +96,29 @@
                         </Grid.ColumnDefinitions>
                         <TextBlock Grid.Column="0" Text="{Binding Loc.PresetsTitle}" Style="{StaticResource DittoSectionHeaderStyle}" VerticalAlignment="Center" />
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                            <Button x:Name="AutoConfigBtn" Content="Auto-configure for this PC" Click="AutoConfig_Click" />
-                            <Button Content="{Binding Loc.UndoButton}" IsEnabled="{Binding CanUndoPreset}" Click="UndoPreset_Click" />
+                            <Button x:Name="AutoConfigBtn" Style="{StaticResource DittoSecondaryButtonStyle}" Content="Auto-configure for this PC" Click="AutoConfig_Click" />
+                            <Border Width="1" Height="18" Background="{ThemeResource DittoBorderBrush}" VerticalAlignment="Center" />
+                            <Button Style="{StaticResource DittoSubtleButtonStyle}" Content="{Binding Loc.UndoButton}" IsEnabled="{Binding CanUndoPreset}" Click="UndoPreset_Click" />
                         </StackPanel>
                     </Grid>
 
-                    <Grid ColumnSpacing="10">
+                    <Grid x:Name="PresetButtonsGrid" ColumnSpacing="10" SizeChanged="PresetButtonsGrid_SizeChanged">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
+
+                        <Border
+                            x:Name="PresetActiveIndicator"
+                            Grid.ColumnSpan="4"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Stretch"
+                            CornerRadius="6"
+                            Background="{ThemeResource DittoAccentBrush}"
+                            IsHitTestVisible="False"
+                            Visibility="Collapsed" />
 
                         <Button x:Name="PresetSeriesSBtn" Grid.Column="0" MinHeight="64" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" VerticalContentAlignment="Center" Padding="14,10" Click="Preset_Click" Tag="series_s">
                             <StackPanel Spacing="2">
@@ -155,9 +167,9 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="{Binding Loc.HomeVramCardTitle}" Style="{StaticResource DittoSectionHeaderStyle}" VerticalAlignment="Center" />
-                                <Button Grid.Column="1" Content="{Binding Loc.TrimToFitButton}" Click="TrimToFit_Click" Padding="10,4" FontSize="12" />
+                                <Button Grid.Column="1" Style="{StaticResource DittoSecondaryButtonStyle}" Content="{Binding Loc.TrimToFitButton}" Click="TrimToFit_Click" Padding="10,4" FontSize="12" />
                             </Grid>
-                            <TextBlock Text="{Binding VramRangeText}" FontSize="22" FontWeight="SemiBold" />
+                            <TextBlock x:Name="VramRangeTextBlock" Text="{Binding VramRangeText}" FontSize="22" FontWeight="SemiBold" />
                             <Grid
                                 x:Name="VramBarTrack"
                                 Height="8"
@@ -173,28 +185,55 @@
                                     Background="{ThemeResource DittoAccentBrush}"
                                     Width="0" />
                             </Grid>
-                            <TextBlock Text="{Binding VramStatusText}" FontSize="12" FontWeight="Medium" Foreground="{ThemeResource DittoAccentTextBrush}" />
+                            <TextBlock x:Name="VramStatusTextBlock" Text="{Binding VramStatusText}" FontSize="12" FontWeight="Medium" Foreground="{ThemeResource DittoAccentTextBrush}" />
                         </StackPanel>
                     </Border>
 
-                    <Border Style="{StaticResource DittoCardStyle}">
+                    <Border x:Name="HardwareCard" Style="{StaticResource DittoCardStyle}">
                         <StackPanel Spacing="8">
-                            <TextBlock Text="{Binding Loc.HomeHardwareTitle}" Style="{StaticResource DittoSectionHeaderStyle}" />
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="{Binding Loc.HomeHardwareTitle}" Style="{StaticResource DittoSectionHeaderStyle}" VerticalAlignment="Center" />
+                                <Button Grid.Column="1" Style="{StaticResource DittoDangerButtonStyle}" FontSize="12" Padding="9,4" VerticalAlignment="Center" Click="ResetPlaytime_Click">
+                                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE777;" FontSize="11" />
+                                        <TextBlock Text="{Binding Loc.HomeResetPlaytime}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
                             <TextBlock x:Name="GpuLineText" FontSize="13" />
                             <TextBlock x:Name="CpuLineText" FontSize="13" Foreground="{ThemeResource DittoTextSecondaryBrush}" />
                             <TextBlock x:Name="RamLineText" FontSize="13" Foreground="{ThemeResource DittoTextSecondaryBrush}" />
                             <TextBlock x:Name="DriverLineText" FontSize="12" Foreground="{ThemeResource DittoTextSecondaryBrush}" />
-                            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,6,0,0">
-                                <Button Content="{Binding Loc.HomeOpenSaves}" Click="OpenSaves_Click" />
-                                <Button Content="{Binding Loc.HomeOpenLogs}" Click="OpenLogs_Click" />
-                                <Button Content="{Binding Loc.HomeOpenCache}" Click="OpenCache_Click" />
-                                <Button Content="{Binding Loc.HomeResetPlaytime}" Click="ResetPlaytime_Click" />
+                            <Border Height="1" Background="{ThemeResource DittoBorderBrush}" Margin="0,6,0,2" />
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <Button Style="{StaticResource DittoSubtleButtonStyle}" FontSize="12.5" Padding="9,5" Click="OpenSaves_Click">
+                                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE8B7;" FontSize="12" />
+                                        <TextBlock Text="{Binding Loc.HomeOpenSaves}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource DittoSubtleButtonStyle}" FontSize="12.5" Padding="9,5" Click="OpenLogs_Click">
+                                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE8A5;" FontSize="12" />
+                                        <TextBlock Text="{Binding Loc.HomeOpenLogs}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource DittoSubtleButtonStyle}" FontSize="12.5" Padding="9,5" Click="OpenCache_Click">
+                                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE7B8;" FontSize="12" />
+                                        <TextBlock Text="{Binding Loc.HomeOpenCache}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
                             </StackPanel>
                         </StackPanel>
                     </Border>
                 </StackPanel>
 
-                <Border Grid.Column="1" Style="{StaticResource DittoCardStyle}">
+                <Border x:Name="PreflightCard" Grid.Column="1" Style="{StaticResource DittoCardStyle}">
                     <StackPanel Spacing="10">
                         <Grid>
                             <Grid.ColumnDefinitions>
@@ -202,7 +241,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBlock Text="{Binding Loc.HomePreflightTitle}" Style="{StaticResource DittoSectionHeaderStyle}" VerticalAlignment="Center" />
-                            <Button Grid.Column="1" Content="{Binding Loc.RefreshButton}" Click="RefreshSystem_Click" Padding="10,4" FontSize="12" />
+                            <Button Grid.Column="1" Style="{StaticResource DittoSubtleButtonStyle}" Content="{Binding Loc.RefreshButton}" Click="RefreshSystem_Click" Padding="10,4" FontSize="12" />
                         </Grid>
                         <StackPanel x:Name="PreflightPanel" Spacing="8" />
                     </StackPanel>

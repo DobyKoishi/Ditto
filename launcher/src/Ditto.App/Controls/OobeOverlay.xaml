@@ -69,6 +69,7 @@
         <!-- Minimal top-right language switcher (only visible during welcome & setup) -->
         <Button
             x:Name="OobeLangToggleBtn"
+            Style="{StaticResource DittoOobeGlassButtonStyle}"
             Click="OobeLangToggleBtn_Click"
             HorizontalAlignment="Right"
             VerticalAlignment="Top"
@@ -77,10 +78,6 @@
             CornerRadius="6"
             FontSize="12"
             FontWeight="SemiBold"
-            Background="#28FFFFFF"
-            Foreground="#FFFFFF"
-            BorderBrush="#40FFFFFF"
-            BorderThickness="1"
             Opacity="0"
             IsHitTestVisible="False"
             Canvas.ZIndex="20"
@@ -165,11 +162,9 @@
                                     Click="ReturningEnter_Click" />
                                 <Button
                                     x:Name="ReturningReconfigBtn"
+                                    Style="{StaticResource DittoOobeGlassButtonStyle}"
                                     HorizontalAlignment="Stretch"
                                     Height="38"
-                                    Background="#22FFFFFF"
-                                    BorderBrush="#38FFFFFF"
-                                    Foreground="#FFFFFF"
                                     Click="ReturningReconfig_Click" />
                             </StackPanel>
                         </StackPanel>
@@ -194,16 +189,10 @@
 
                             <Button
                                 Grid.Column="0"
+                                Style="{StaticResource DittoOobeCardButtonStyle}"
                                 Click="OpenImportView_Click"
                                 HorizontalAlignment="Stretch"
-                                VerticalAlignment="Stretch"
-                                HorizontalContentAlignment="Stretch"
-                                VerticalContentAlignment="Top"
-                                Padding="26"
-                                CornerRadius="14"
-                                Background="#CC1B1013"
-                                BorderBrush="#38FFFFFF"
-                                BorderThickness="1">
+                                VerticalAlignment="Stretch">
                                 <StackPanel Spacing="10">
                                     <Grid>
                                         <FontIcon Glyph="&#xE8B5;" FontSize="20" Foreground="#FF8F98" HorizontalAlignment="Left" />
@@ -216,16 +205,10 @@
 
                             <Button
                                 Grid.Column="1"
+                                Style="{StaticResource DittoOobeCardButtonStyle}"
                                 Click="OpenFreshView_Click"
                                 HorizontalAlignment="Stretch"
-                                VerticalAlignment="Stretch"
-                                HorizontalContentAlignment="Stretch"
-                                VerticalContentAlignment="Top"
-                                Padding="26"
-                                CornerRadius="14"
-                                Background="#CC1B1013"
-                                BorderBrush="#38FFFFFF"
-                                BorderThickness="1">
+                                VerticalAlignment="Stretch">
                                 <StackPanel Spacing="10">
                                     <Grid>
                                         <FontIcon Glyph="&#xE768;" FontSize="20" Foreground="#FFFFFF" HorizontalAlignment="Left" />
@@ -254,7 +237,7 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock x:Name="DetectedSourcesLabel" Grid.Column="0" FontSize="13" FontWeight="SemiBold" Foreground="#FFFFFF" VerticalAlignment="Center" />
-                                <Button x:Name="BrowseSourceBtn" Grid.Column="1" Click="BrowseSourceFolder_Click" Background="#22FFFFFF" BorderBrush="#38FFFFFF" Foreground="#FFFFFF" />
+                                <Button x:Name="BrowseSourceBtn" Grid.Column="1" Style="{StaticResource DittoOobeGlassButtonStyle}" Click="BrowseSourceFolder_Click" />
                             </Grid>
 
                             <StackPanel x:Name="SourcesListPanel" Spacing="8" />
@@ -271,7 +254,7 @@
                             <TextBlock x:Name="ImportErrorText" FontSize="12" Foreground="#FCA5A5" Visibility="Collapsed" TextWrapping="Wrap" />
 
                             <Grid Margin="0,6,0,0">
-                                <Button x:Name="ImportBackBtn" Click="BackToChoose_Click" HorizontalAlignment="Left" Background="#22FFFFFF" BorderBrush="#38FFFFFF" Foreground="#FFFFFF" />
+                                <Button x:Name="ImportBackBtn" Style="{StaticResource DittoOobeGlassButtonStyle}" Click="BackToChoose_Click" HorizontalAlignment="Left" />
                                 <Button x:Name="DoImportBtn" Style="{StaticResource DittoAccentButtonStyle}" Click="DoImport_Click" HorizontalAlignment="Right" MinWidth="180" Height="40" />
                             </Grid>
                         </StackPanel>
@@ -290,7 +273,7 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBox x:Name="FreshGameDirBox" Grid.Column="0" />
-                                <Button x:Name="FreshBrowseGameBtn" Grid.Column="1" VerticalAlignment="Bottom" Click="BrowseFreshGameDir_Click" Background="#22FFFFFF" BorderBrush="#38FFFFFF" Foreground="#FFFFFF" />
+                                <Button x:Name="FreshBrowseGameBtn" Grid.Column="1" Style="{StaticResource DittoOobeGlassButtonStyle}" VerticalAlignment="Bottom" Click="BrowseFreshGameDir_Click" />
                             </Grid>
 
                             <StackPanel Spacing="8">
@@ -336,7 +319,7 @@
                             </StackPanel>
 
                             <Grid Margin="0,6,0,0">
-                                <Button x:Name="FreshBackBtn" Click="BackToChoose_Click" HorizontalAlignment="Left" Background="#22FFFFFF" BorderBrush="#38FFFFFF" Foreground="#FFFFFF" />
+                                <Button x:Name="FreshBackBtn" Style="{StaticResource DittoOobeGlassButtonStyle}" Click="BackToChoose_Click" HorizontalAlignment="Left" />
                                 <Button x:Name="DoFreshBtn" Style="{StaticResource DittoAccentButtonStyle}" Click="DoFresh_Click" HorizontalAlignment="Right" MinWidth="160" Height="40" />
                             </Grid>
                         </StackPanel>
@@ -397,11 +380,9 @@
                                     Click="PackRetry_Click" />
                                 <Button
                                     x:Name="PackCancelBtn"
+                                    Style="{StaticResource DittoOobeGlassButtonStyle}"
                                     HorizontalAlignment="Stretch"
                                     Height="38"
-                                    Background="#22FFFFFF"
-                                    BorderBrush="#38FFFFFF"
-                                    Foreground="#FFFFFF"
                                     Click="PackCancel_Click" />
                             </StackPanel>
                         </StackPanel>
@@ -446,11 +427,9 @@
                                     Click="CompileNow_Click" />
                                 <Button
                                     x:Name="CompileLaterBtn"
+                                    Style="{StaticResource DittoOobeGlassButtonStyle}"
                                     HorizontalAlignment="Stretch"
                                     Height="38"
-                                    Background="#22FFFFFF"
-                                    BorderBrush="#38FFFFFF"
-                                    Foreground="#FFFFFF"
                                     Click="CompileLater_Click" />
                             </StackPanel>
                         </StackPanel>

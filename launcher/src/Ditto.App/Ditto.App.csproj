@@ -5,7 +5,7 @@
     <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
     <RootNamespace>Ditto.App</RootNamespace>
     <AssemblyName>Ditto</AssemblyName>
-    <Version>0.7.1</Version>
+    <Version>0.7.2</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\Ditto.ico</ApplicationIcon>
     <Platforms>x64</Platforms>

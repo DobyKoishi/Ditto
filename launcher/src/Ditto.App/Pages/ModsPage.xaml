@@ -36,18 +36,18 @@
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBox x:Name="NewModProfileBox" Grid.Column="0" PlaceholderText="{Binding Loc.ModsNewProfilePlaceholder}" />
-                                <Button Grid.Column="1" Content="{Binding Loc.CreateButton}" Click="CreateProfile_Click" />
-                                <Button Grid.Column="2" Content="{Binding Loc.DeleteButton}" Click="DeleteProfile_Click" />
+                                <TextBox x:Name="NewModProfileBox" Grid.Column="0" Height="34" VerticalAlignment="Center" PlaceholderText="{Binding Loc.ModsNewProfilePlaceholder}" />
+                                <Button Grid.Column="1" Style="{StaticResource DittoSecondaryButtonStyle}" Height="34" VerticalAlignment="Center" Content="{Binding Loc.CreateButton}" Click="CreateProfile_Click" />
+                                <Button Grid.Column="2" Style="{StaticResource DittoDangerButtonStyle}" Height="34" VerticalAlignment="Center" Content="{Binding Loc.DeleteButton}" Click="DeleteProfile_Click" />
                             </Grid>
                         </StackPanel>
 
                         <Border Height="1" Background="{ThemeResource DittoBorderBrush}" />
 
                         <StackPanel Spacing="8">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <Button Content="{Binding Loc.OpenFolderButton}" Click="OpenModsFolder_Click" />
-                                <Button Content="{Binding Loc.RefreshButton}" Click="RefreshMods_Click" />
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <Button Style="{StaticResource DittoSubtleButtonStyle}" Content="{Binding Loc.OpenFolderButton}" Click="OpenModsFolder_Click" />
+                                <Button Style="{StaticResource DittoSubtleButtonStyle}" Content="{Binding Loc.RefreshButton}" Click="RefreshMods_Click" />
                             </StackPanel>
                             <TextBlock Text="{Binding ActiveModsPath}" FontSize="12" Foreground="{ThemeResource DittoTextSecondaryBrush}" TextWrapping="Wrap" />
                         </StackPanel>

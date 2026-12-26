@@ -136,6 +136,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private bool _isCheckingUpdates;
     private bool _isDownloadingUpdate;
     private double _updateDownloadPercent;
+    private bool _isUpdatePopupVisible;
+    private string _updateStageText = string.Empty;
     private CancellationTokenSource? _packBuildCts;
     private bool _isBuildingPack;
     private double _packBuildPercent;
@@ -185,10 +187,60 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public double DownloadProgressPercent { get => _downloadProgressPercent; private set { _downloadProgressPercent = value; Notify(); } }
     public string DownloadProgressText { get => _downloadProgressText; private set { _downloadProgressText = value; Notify(); } }
 
-    public UpdateCheckResult? UpdateResult { get => _updateResult; private set { _updateResult = value; Notify(); Notify(nameof(UpdateStatusSummary)); } }
+    public UpdateCheckResult? UpdateResult
+    {
+        get => _updateResult;
+        private set
+        {
+            _updateResult = value;
+            Notify();
+            Notify(nameof(UpdateStatusSummary));
+            Notify(nameof(LocalizedUpdateChangelog));
+        }
+    }
     public bool IsCheckingUpdates { get => _isCheckingUpdates; private set { _isCheckingUpdates = value; Notify(); Notify(nameof(UpdateStatusSummary)); } }
     public bool IsDownloadingUpdate { get => _isDownloadingUpdate; private set { _isDownloadingUpdate = value; Notify(); } }
     public double UpdateDownloadPercent { get => _updateDownloadPercent; private set { _updateDownloadPercent = value; Notify(); } }
+    public bool IsUpdatePopupVisible { get => _isUpdatePopupVisible; private set { _isUpdatePopupVisible = value; Notify(); } }
+    public string UpdateStageText { get => _updateStageText; private set { _updateStageText = value; Notify(); } }
+    public string LocalizedUpdateChangelog
+    {
+        get
+        {
+            var text = UpdateCheckService.ExtractLocalizedChangelog(UpdateResult?.ReleaseNotes, Loc.IsChinese);
+            return string.IsNullOrWhiteSpace(text) ? Loc.Get("UpdateNoChangelog") : text;
+        }
+    }
+
+    public void DismissUpdatePopup() => IsUpdatePopupVisible = false;
+
+    public void ShowPreviewUpdatePopup()
+    {
+        const string sampleNotes =
+            "**Ditto v0.7.3** fixes in-game Photo Mode PNG export, adds legacy `render.pack` detection, and improves update handling.\n\n" +
+            "### What's New\n" +
+            "- **Auto-check & in-app update**: Checks GitHub Releases on startup and shows a bottom-right changelog popup with SHA-256 verification and one-click apply.\n" +
+            "- **Photo Mode PNG capture fix**: Corrected `XAppCaptureTakeScreenshotResult` to the exact 252-byte Xbox GDK layout and moved HDR10 conversion off the present thread.\n" +
+            "- **Legacy `render.pack` detection**: Flags packs under 35,000 programs on **System** so users can rebuild cleanly.\n\n" +
+            "---\n\n" +
+            "### 更新内容 (简体中文)\n" +
+            "- **启动自动检查与一键更新**：每次启动自动查询 GitHub Releases，在右下角弹出双语更新日志卡片，支持 SHA-256 校验与原地更新重启。\n" +
+            "- **修复拍照模式 PNG 保存**：将 `XAppCaptureTakeScreenshotResult` 修正为 252 字节，并将 HDR10 PQ 转 sRGB 移至后台工作线程。\n" +
+            "- **检测旧版 `render.pack`**：在系统页提示低于 35,000 个程序的旧包重建以消除阴影方块。";
+
+        UpdateResult = new UpdateCheckResult(
+            UpdateCheckStatus.UpdateAvailable,
+            UpdateCheckService.CurrentVersion,
+            "v0.7.3",
+            "Ditto v0.7.3",
+            sampleNotes,
+            "https://github.com/DobyKoishi/Ditto/releases/latest",
+            "Ditto-v0.7.3-win-x64.zip",
+            "https://github.com/DobyKoishi/Ditto/releases/latest/download/Ditto-v0.7.3-win-x64.zip",
+            null,
+            "https://github.com/DobyKoishi/Ditto/releases/latest/download/SHA256SUMS.txt");
+        IsUpdatePopupVisible = true;
+    }
 
     public string UpdateStatusSummary
     {
@@ -1351,7 +1403,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         try { _downloadCts?.Cancel(); } catch { }
     }
 
-    public async Task CheckForUpdatesAsync(bool showToast = true)
+    public async Task CheckForUpdatesAsync(bool showToast = true, bool showPopupIfAvailable = false)
     {
         if (IsCheckingUpdates) return;
         IsCheckingUpdates = true;
@@ -1361,6 +1413,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
             RunOnUi(() =>
             {
                 UpdateResult = res;
+                if (res.Status == UpdateCheckStatus.UpdateAvailable && showPopupIfAvailable)
+                {
+                    IsUpdatePopupVisible = true;
+                    return;
+                }
                 if (showToast)
                 {
                     var sev = res.Status switch
@@ -1379,17 +1436,50 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
     }
 
-    public async Task DownloadUpdateAssetAsync()
+    public async Task InstallUpdateAsync()
     {
-        if (IsDownloadingUpdate || UpdateResult?.AssetDownloadUrl is not { Length: > 0 } url) return;
+        if (IsDownloadingUpdate || UpdateResult?.AssetDownloadUrl is not { Length: > 0 }) return;
+        if (IsGameRunning)
+        {
+            ShowStatus(Loc.Get("UpdateCloseGameFirst"), "Warning");
+            return;
+        }
+
         IsDownloadingUpdate = true;
         UpdateDownloadPercent = 0;
+        UpdateStageText = Loc.Get("UpdateStageDownloading");
         try
         {
-            var prog = new Progress<double>(pct => RunOnUi(() => UpdateDownloadPercent = pct));
-            var path = await UpdateCheckService.DownloadAssetAsync(url, UpdateResult.AssetName ?? "ditto-update.zip", prog);
-            ShowStatus($"{Loc.Get("UpdateDownloadedMsg")}: {path}", "Success");
-            OpenDirectoryInExplorer(Path.GetDirectoryName(path) ?? string.Empty);
+            var prog = new Progress<UpdateInstallProgress>(p => RunOnUi(() =>
+            {
+                UpdateDownloadPercent = p.Percent;
+                UpdateStageText = p.Stage switch
+                {
+                    "verifying" => Loc.Get("UpdateStageVerifying"),
+                    "extracting" => Loc.Get("UpdateStageExtracting"),
+                    "applying" => Loc.Get("UpdateStageApplying"),
+                    _ => Loc.Get("UpdateStageDownloading")
+                };
+            }));
+
+            var installDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var extBin = RuntimeLibraryService.ResolveRuntimeBinDirectory(Config.Paths.RuntimeExe);
+            var staged = await UpdateCheckService.DownloadAndStageUpdateAsync(UpdateResult, installDir, extBin, prog);
+
+            if (staged.CanApplyInPlace && !string.IsNullOrWhiteSpace(staged.ScriptPath))
+            {
+                UpdateStageText = Loc.Get("UpdateStageApplying");
+                UpdateCheckService.LaunchApplyScript(staged.ScriptPath);
+                ShowStatus(Loc.Get("UpdateStageApplying"), "Success");
+                await Task.Delay(350);
+                RunOnUi(() => Microsoft.UI.Xaml.Application.Current.Exit());
+            }
+            else
+            {
+                IsUpdatePopupVisible = false;
+                ShowStatus(Loc.Get("UpdateFolderReadOnlyFallback"), "Warning");
+                OpenDirectoryInExplorer(Path.GetDirectoryName(staged.ZipPath) ?? string.Empty);
+            }
         }
         catch (Exception ex)
         {
@@ -1401,9 +1491,12 @@ public sealed class MainViewModel : INotifyPropertyChanged
             {
                 IsDownloadingUpdate = false;
                 UpdateDownloadPercent = 0;
+                UpdateStageText = string.Empty;
             });
         }
     }
+
+    public Task DownloadUpdateAssetAsync() => InstallUpdateAsync();
 
     public void RemoveEnvVar(string key)
     {
@@ -1522,6 +1615,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         Notify(nameof(InspectedVram));
         Notify(nameof(InspectedLatency));
         Notify(nameof(UpdateStatusSummary));
+        Notify(nameof(LocalizedUpdateChangelog));
         _ = RefreshSystemAsync();
     }
 

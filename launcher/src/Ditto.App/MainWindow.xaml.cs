@@ -38,11 +38,14 @@ public sealed partial class MainWindow : Window
     private string? _pendingTargetKey;
     private bool _suppressSearchQuery;
     private readonly bool _forceOobe;
+    private readonly bool _previewUpdate;
+    private bool _startupUpdateCheckFired;
 
-    public MainWindow(MainViewModel viewModel, bool forceOobe = false)
+    public MainWindow(MainViewModel viewModel, bool forceOobe = false, bool previewUpdate = false)
     {
         _vm = viewModel;
         _forceOobe = forceOobe;
+        _previewUpdate = previewUpdate;
         InitializeComponent();
 
         _vm.AttachDispatcher(DispatcherQueue);
@@ -58,18 +61,29 @@ public sealed partial class MainWindow : Window
                 {
                     ShowOobe();
                 }
+                else
+                {
+                    TriggerStartupUpdateCheck();
+                }
             };
         }
 
-        OobeHost.Completed += (_, startCompile) =>
+        OobeHost.Exiting += (_, _) =>
         {
             SetOobeChromeHidden(false);
+            UiMotionHelper.FadeSlideIn(AppTitleBar, fromY: -8, durationMs: 280);
+            UiMotionHelper.FadeSlideIn(NavView, fromY: 14, durationMs: 340);
+        };
+
+        OobeHost.Completed += (_, startCompile) =>
+        {
             NavView.Focus(FocusState.Programmatic);
             if (startCompile)
             {
                 NavigateTo("system");
                 _ = _vm.StartCompileAsync();
             }
+            TriggerStartupUpdateCheck();
         };
 
         TitleSearchBox.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) =>
@@ -122,7 +136,11 @@ public sealed partial class MainWindow : Window
         ApplyTheme(_vm.Config.Theme);
         _vm.ThemeChanged += (_, theme) => ApplyTheme(theme);
         _vm.PropertyChanged += OnVmPropertyChanged;
-        _vm.Loc.PropertyChanged += (_, _) => RefreshSearchSuggestions(TitleSearchBox.Text);
+        _vm.Loc.PropertyChanged += (_, _) =>
+        {
+            RefreshSearchSuggestions(TitleSearchBox.Text);
+            RenderUpdatePopup();
+        };
 
         ContentFrame.Navigated += OnContentFrameNavigated;
         Closed += OnWindowClosed;
@@ -204,7 +222,85 @@ public sealed partial class MainWindow : Window
                 HideToast();
             }
         }
+        else if (e.PropertyName is nameof(MainViewModel.IsUpdatePopupVisible)
+                 or nameof(MainViewModel.UpdateResult)
+                 or nameof(MainViewModel.IsDownloadingUpdate)
+                 or nameof(MainViewModel.UpdateDownloadPercent)
+                 or nameof(MainViewModel.UpdateStageText)
+                 or nameof(MainViewModel.LocalizedUpdateChangelog))
+        {
+            RenderUpdatePopup();
+        }
     }
+
+    private void TriggerStartupUpdateCheck()
+    {
+        if (_startupUpdateCheckFired) return;
+        _startupUpdateCheckFired = true;
+        if (_previewUpdate)
+        {
+            _vm.ShowPreviewUpdatePopup();
+            return;
+        }
+        if (_vm.Config.AutoCheckUpdates)
+        {
+            _ = _vm.CheckForUpdatesAsync(showToast: false, showPopupIfAvailable: true);
+        }
+    }
+
+    private void RenderUpdatePopup()
+    {
+        var show = _vm.IsUpdatePopupVisible && _vm.UpdateResult?.Status == UpdateCheckStatus.UpdateAvailable;
+        if (!show)
+        {
+            UpdatePopupCard.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var wasCollapsed = UpdatePopupCard.Visibility != Visibility.Visible;
+        var res = _vm.UpdateResult!;
+        UpdatePopupTitleText.Text = _vm.Loc.Get("UpdatePopupTitle");
+        UpdatePopupVersionText.Text = $"v{UpdateCheckService.CurrentVersion}  ->  {res.LatestVersion}";
+        UpdatePopupChangelogLabel.Text = _vm.Loc.Get("UpdateChangelogLabel");
+        UpdatePopupChangelogText.Text = _vm.LocalizedUpdateChangelog;
+        UpdatePopupOpenReleaseBtn.Content = _vm.Loc.Get("UpdateOpenRelease");
+        UpdatePopupOpenReleaseBtn.Visibility = !string.IsNullOrWhiteSpace(res.ReleaseUrl) ? Visibility.Visible : Visibility.Collapsed;
+        UpdatePopupLaterBtn.Content = _vm.Loc.Get("UpdateLaterButton");
+        UpdatePopupLaterBtn.IsEnabled = !_vm.IsDownloadingUpdate;
+        UpdatePopupCloseBtn.IsEnabled = !_vm.IsDownloadingUpdate;
+        UpdatePopupInstallBtn.Content = _vm.Loc.Get("UpdateInstallButton");
+        UpdatePopupInstallBtn.IsEnabled = !_vm.IsDownloadingUpdate && !string.IsNullOrWhiteSpace(res.AssetDownloadUrl);
+
+        UpdatePopupProgressPanel.Visibility = _vm.IsDownloadingUpdate ? Visibility.Visible : Visibility.Collapsed;
+        UpdatePopupStageText.Text = _vm.UpdateStageText;
+        UpdatePopupPctText.Text = $"{_vm.UpdateDownloadPercent:0}%";
+        UpdatePopupProgressBar.Value = _vm.UpdateDownloadPercent;
+
+        UpdatePopupCard.Visibility = Visibility.Visible;
+        if (wasCollapsed)
+        {
+            UiMotionHelper.FadeSlideIn(UpdatePopupCard, fromY: 16, durationMs: 240);
+        }
+    }
+
+    private void UpdatePopupClose_Click(object sender, RoutedEventArgs e)
+    {
+        if (_vm.IsDownloadingUpdate) return;
+        UiMotionHelper.FadeSlideOut(UpdatePopupCard, toY: 12, durationMs: 160, onCompleted: () =>
+        {
+            UpdatePopupCard.Visibility = Visibility.Collapsed;
+            UpdatePopupCard.Opacity = 1;
+            if (UpdatePopupCard.RenderTransform is TranslateTransform tt) tt.Y = 0;
+            _vm.DismissUpdatePopup();
+        });
+    }
+
+    private void UpdatePopupOpenRelease_Click(object sender, RoutedEventArgs e)
+    {
+        if (_vm.UpdateResult?.ReleaseUrl is { Length: > 0 } url) MainViewModel.OpenUri(url);
+    }
+
+    private async void UpdatePopupInstall_Click(object sender, RoutedEventArgs e) => await _vm.InstallUpdateAsync();
 
     private void ShowToast(string message, string severity)
     {
@@ -239,12 +335,18 @@ public sealed partial class MainWindow : Window
     private void HideToast()
     {
         _toastTimer.Stop();
-        FloatingToast.Visibility = Visibility.Collapsed;
+        if (FloatingToast.Visibility != Visibility.Visible) return;
         FloatingToast.IsHitTestVisible = false;
-        if (_vm.IsStatusOpen)
+        UiMotionHelper.FadeSlideOut(FloatingToast, toY: 8, durationMs: 140, onCompleted: () =>
         {
-            _vm.IsStatusOpen = false;
-        }
+            FloatingToast.Visibility = Visibility.Collapsed;
+            FloatingToast.Opacity = 1;
+            if (FloatingToast.RenderTransform is TranslateTransform tt) tt.Y = 0;
+            if (_vm.IsStatusOpen)
+            {
+                _vm.IsStatusOpen = false;
+            }
+        });
     }
 
     private void ToastCloseBtn_Click(object sender, RoutedEventArgs e) => HideToast();

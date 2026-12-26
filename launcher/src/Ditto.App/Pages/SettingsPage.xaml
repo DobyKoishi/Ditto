@@ -24,6 +24,7 @@
                             <ComboBox x:Name="ThemeCombo" Header="{Binding Loc.SettingsThemeLabel}" HorizontalAlignment="Stretch" SelectionChanged="ThemeCombo_SelectionChanged" />
                             <ToggleSwitch x:Name="RememberWindowToggle" Header="{Binding Loc.SettingsRememberWindow}" Toggled="BehaviorToggle_Toggled" />
                             <ToggleSwitch x:Name="AutoMinimizeToggle" Header="{Binding Loc.SettingsAutoMinimize}" Toggled="BehaviorToggle_Toggled" />
+                            <ToggleSwitch x:Name="AutoCheckUpdatesToggle" Header="{Binding Loc.SettingsAutoCheckUpdates}" Toggled="BehaviorToggle_Toggled" />
                         </StackPanel>
                     </Border>
 
@@ -36,11 +37,17 @@
                             <TextBlock Text="{Binding Loc.SettingsAboutBody}" Style="{StaticResource DittoSubtitleStyle}" />
                             <Border Height="1" Background="{ThemeResource DittoBorderBrush}" Margin="0,4" />
                             <TextBlock Text="{Binding UpdateStatusSummary}" FontSize="12" Foreground="{ThemeResource DittoTextSecondaryBrush}" TextWrapping="Wrap" />
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <Button x:Name="CheckUpdatesBtn" Content="{Binding Loc.UpdateCheckButton}" Click="CheckUpdates_Click" />
-                                <Button x:Name="OpenReleaseBtn" Click="OpenRelease_Click" Visibility="Collapsed" />
+                            <StackPanel x:Name="SettingsUpdateProgressPanel" Spacing="4" Visibility="Collapsed">
+                                <TextBlock x:Name="SettingsUpdateStageText" FontSize="11" Foreground="{ThemeResource DittoTextSecondaryBrush}" />
+                                <ProgressBar x:Name="SettingsUpdateProgressBar" Minimum="0" Maximum="100" Height="6" />
                             </StackPanel>
-                            <Button x:Name="RunOobeBtn" Content="{Binding Loc.SettingsRunOobe}" Click="RunOobe_Click" Margin="0,4,0,0" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button x:Name="InstallUpdateBtn" Style="{StaticResource DittoAccentButtonStyle}" Padding="14,6" Click="InstallUpdate_Click" Visibility="Collapsed" />
+                                <Button x:Name="CheckUpdatesBtn" Style="{StaticResource DittoSecondaryButtonStyle}" Content="{Binding Loc.UpdateCheckButton}" Click="CheckUpdates_Click" />
+                                <Button x:Name="OpenReleaseBtn" Style="{StaticResource DittoSubtleButtonStyle}" Click="OpenRelease_Click" Visibility="Collapsed" />
+                            </StackPanel>
+                            <Border Height="1" Background="{ThemeResource DittoBorderBrush}" Margin="0,4" />
+                            <Button x:Name="RunOobeBtn" Style="{StaticResource DittoSubtleButtonStyle}" Content="{Binding Loc.SettingsRunOobe}" Click="RunOobe_Click" />
                         </StackPanel>
                     </Border>
                 </StackPanel>
@@ -53,38 +60,38 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBlock Grid.Column="0" Text="{Binding Loc.SettingsPathsTitle}" Style="{StaticResource DittoSectionHeaderStyle}" VerticalAlignment="Center" />
-                            <Button Grid.Column="1" Content="{Binding Loc.AutoDetectButton}" Click="AutoDetect_Click" />
+                            <Button Grid.Column="1" Style="{StaticResource DittoSecondaryButtonStyle}" Content="{Binding Loc.AutoDetectButton}" Click="AutoDetect_Click" />
                         </Grid>
 
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                             <TextBox x:Name="GameDirBox" Header="{Binding Loc.SettingsGameDir}" LostFocus="PathsBox_LostFocus" />
-                            <Button Grid.Column="1" Content="{Binding Loc.BrowseButton}" VerticalAlignment="Bottom" Click="BrowseGameDir_Click" />
+                            <Button Grid.Column="1" Style="{StaticResource DittoSecondaryButtonStyle}" Height="32" Content="{Binding Loc.BrowseButton}" VerticalAlignment="Bottom" Click="BrowseGameDir_Click" />
                         </Grid>
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                             <TextBox x:Name="RuntimeExeBox" Header="{Binding Loc.SettingsRuntimeExe}" LostFocus="PathsBox_LostFocus" />
-                            <Button Grid.Column="1" Content="{Binding Loc.BrowseButton}" VerticalAlignment="Bottom" Click="BrowseRuntimeExe_Click" />
+                            <Button Grid.Column="1" Style="{StaticResource DittoSecondaryButtonStyle}" Height="32" Content="{Binding Loc.BrowseButton}" VerticalAlignment="Bottom" Click="BrowseRuntimeExe_Click" />
                         </Grid>
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                             <TextBox x:Name="DataDirBox" Header="{Binding Loc.SettingsDataDir}" LostFocus="PathsBox_LostFocus" />
-                            <Button Grid.Column="1" Content="{Binding Loc.BrowseButton}" VerticalAlignment="Bottom" Click="BrowseDataDir_Click" />
+                            <Button Grid.Column="1" Style="{StaticResource DittoSecondaryButtonStyle}" Height="32" Content="{Binding Loc.BrowseButton}" VerticalAlignment="Bottom" Click="BrowseDataDir_Click" />
                         </Grid>
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                             <TextBox x:Name="CacheDirBox" Header="{Binding Loc.SettingsCacheDir}" LostFocus="PathsBox_LostFocus" />
-                            <Button Grid.Column="1" Content="{Binding Loc.BrowseButton}" VerticalAlignment="Bottom" Click="BrowseCacheDir_Click" />
+                            <Button Grid.Column="1" Style="{StaticResource DittoSecondaryButtonStyle}" Height="32" Content="{Binding Loc.BrowseButton}" VerticalAlignment="Bottom" Click="BrowseCacheDir_Click" />
                         </Grid>
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                             <TextBox x:Name="BindingsPathBox" Header="{Binding Loc.SettingsBindingsPath}" LostFocus="PathsBox_LostFocus" />
-                            <Button Grid.Column="1" Content="{Binding Loc.BrowseButton}" VerticalAlignment="Bottom" Click="BrowseBindings_Click" />
+                            <Button Grid.Column="1" Style="{StaticResource DittoSecondaryButtonStyle}" Height="32" Content="{Binding Loc.BrowseButton}" VerticalAlignment="Bottom" Click="BrowseBindings_Click" />
                         </Grid>
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                             <TextBox x:Name="ExtraModsBox" Header="{Binding Loc.SettingsExtraModsDir}" LostFocus="PathsBox_LostFocus" />
-                            <Button Grid.Column="1" Content="{Binding Loc.BrowseButton}" VerticalAlignment="Bottom" Click="BrowseExtraMods_Click" />
+                            <Button Grid.Column="1" Style="{StaticResource DittoSecondaryButtonStyle}" Height="32" Content="{Binding Loc.BrowseButton}" VerticalAlignment="Bottom" Click="BrowseExtraMods_Click" />
                         </Grid>
                     </StackPanel>
                 </Border>

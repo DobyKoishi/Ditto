@@ -723,4 +723,58 @@ public sealed class CoreTests
             if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
         }
     }
+
+    [Fact]
+    public void UpdateCheckService_ExtractsLocalizedChangelogAndCleansMarkdown()
+    {
+        const string notes =
+            "**Ditto v0.7.2** fixes capture.\n\n" +
+            "### What's New\n" +
+            "- **Photo Mode**: Fixed `TakeScreenshotResult`.\n\n" +
+            "---\n\n" +
+            "### 更新内容 (简体中文)\n" +
+            "- **拍照模式**：修复 `TakeScreenshotResult`。\n";
+
+        var en = UpdateCheckService.ExtractLocalizedChangelog(notes, isChinese: false);
+        Assert.Contains("Ditto v0.7.2 fixes capture.", en);
+        Assert.Contains("• Photo Mode: Fixed TakeScreenshotResult.", en);
+        Assert.DoesNotContain("拍照模式", en);
+        Assert.DoesNotContain("**", en);
+        Assert.DoesNotContain("`", en);
+
+        var zh = UpdateCheckService.ExtractLocalizedChangelog(notes, isChinese: true);
+        Assert.Contains("• 拍照模式：修复 TakeScreenshotResult。", zh);
+        Assert.DoesNotContain("What's New", zh);
+        Assert.DoesNotContain("**", zh);
+
+        var single = UpdateCheckService.ExtractLocalizedChangelog("- Single language note", isChinese: true);
+        Assert.Equal("• Single language note", single);
+    }
+
+    [Fact]
+    public void UpdateCheckService_ParsesSha256SumsAndBuildsSafeApplyScript()
+    {
+        const string sums =
+            "2126B6B47C8E0CB084943334F07C50CE6218115816F753E9D64585675AEF6B1C  Ditto-v0.7.1-win-x64.zip\n" +
+            "dfb127a523035f4473356ad5ab8ce3bf7c6287c4072bce27de64f1ef4ba78220  core/hustler_game.dll\n";
+
+        Assert.Equal(
+            "2126b6b47c8e0cb084943334f07c50ce6218115816f753e9d64585675aef6b1c",
+            UpdateCheckService.ParseExpectedSha256(sums, "Ditto-v0.7.1-win-x64.zip"));
+        Assert.Null(UpdateCheckService.ParseExpectedSha256(sums, "missing.zip"));
+
+        var script = UpdateCheckService.BuildApplyUpdateScript(
+            1234,
+            @"C:\Temp\DittoUpdate\extracted",
+            @"D:\Ditto",
+            @"D:\Games\GTA VI\hustler-by-cointoss\bin",
+            @"C:\Temp\DittoUpdate");
+
+        Assert.Contains("core\\render.pack", script);
+        Assert.Contains("core\\hustler.exe", script);
+        Assert.Contains("ditto-portable.txt", script);
+        Assert.Contains("core\\dlss\\", script);
+        Assert.Contains("hustler_game.dll", script);
+        Assert.Contains("Ditto.exe", script);
+    }
 }

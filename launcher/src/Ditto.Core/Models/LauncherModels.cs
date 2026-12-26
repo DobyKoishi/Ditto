@@ -63,6 +63,7 @@ public sealed class LauncherConfig
     public string Language { get; set; } = "zh-CN";
     public AppThemePreference Theme { get; set; } = AppThemePreference.System;
     public bool RememberWindowState { get; set; } = true;
+    public bool AutoCheckUpdates { get; set; } = true;
     public bool OobeCompleted { get; set; }
     public string ActiveProfile { get; set; } = "Default";
     public Dictionary<string, SavedSettingsProfile> Profiles { get; set; } = new(StringComparer.OrdinalIgnoreCase);

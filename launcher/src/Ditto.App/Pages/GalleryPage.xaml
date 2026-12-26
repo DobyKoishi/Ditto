@@ -13,9 +13,10 @@
                         </Grid.ColumnDefinitions>
                         <TextBlock x:Name="GalleryTitleText" Grid.Column="0" Style="{StaticResource DittoPageTitleStyle}" VerticalAlignment="Center" />
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                            <Button x:Name="ImportPhotosBtn" Height="34" Padding="14,0" VerticalContentAlignment="Center" Click="ImportPhotos_Click" />
-                            <Button x:Name="OpenFolderBtn" Height="34" Padding="14,0" VerticalContentAlignment="Center" Click="OpenFolder_Click" />
-                            <Button x:Name="RefreshBtn" Height="34" Padding="14,0" VerticalContentAlignment="Center" Click="Refresh_Click" />
+                            <Button x:Name="ImportPhotosBtn" Style="{StaticResource DittoSecondaryButtonStyle}" Height="34" Padding="14,0" VerticalContentAlignment="Center" Click="ImportPhotos_Click" />
+                            <Border Width="1" Height="18" Background="{ThemeResource DittoBorderBrush}" VerticalAlignment="Center" />
+                            <Button x:Name="OpenFolderBtn" Style="{StaticResource DittoSubtleButtonStyle}" Height="34" Padding="12,0" VerticalContentAlignment="Center" Click="OpenFolder_Click" />
+                            <Button x:Name="RefreshBtn" Style="{StaticResource DittoSubtleButtonStyle}" Height="34" Padding="12,0" VerticalContentAlignment="Center" Click="Refresh_Click" />
                         </StackPanel>
                     </Grid>
 
@@ -49,7 +50,7 @@
         <!-- Lightbox Modal Viewer -->
         <Grid
             x:Name="LightboxOverlay"
-            Background="#DD0E0E0E"
+            Background="#FF101010"
             Visibility="Collapsed"
             KeyDown="LightboxOverlay_KeyDown"
             IsTabStop="True">
@@ -64,45 +65,53 @@
                     <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
                         <TextBlock x:Name="LightboxTitleText" FontSize="15" FontWeight="SemiBold" Foreground="#F5F5F5" VerticalAlignment="Center" />
                         <TextBlock x:Name="LightboxMetaText" FontSize="12" Foreground="#B8B8B8" VerticalAlignment="Center" />
+                        <TextBlock x:Name="LightboxCounterText" FontSize="12" FontWeight="SemiBold" Foreground="#FF8F98" VerticalAlignment="Center" />
                     </StackPanel>
                     <Button
                         x:Name="LightboxCloseBtn"
+                        Style="{StaticResource DittoOobeGlassButtonStyle}"
                         HorizontalAlignment="Right"
                         Click="LightboxClose_Click"
-                        Background="#28FFFFFF"
-                        Foreground="#FFFFFF"
-                        BorderBrush="#40FFFFFF"
-                        BorderThickness="1"
                         Padding="10,6"
                         AutomationProperties.Name="Close viewer">
                         <FontIcon Glyph="&#xE711;" FontSize="13" />
                     </Button>
                 </Grid>
 
-                <Grid Grid.Row="1">
-                    <Image x:Name="LightboxImage" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <Grid Grid.Row="1" ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="48" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="48" />
+                    </Grid.ColumnDefinitions>
                     <Button
                         x:Name="LightboxPrevBtn"
-                        HorizontalAlignment="Left"
+                        Grid.Column="0"
+                        Canvas.ZIndex="10"
+                        Style="{StaticResource DittoOobeGlassButtonStyle}"
+                        HorizontalAlignment="Center"
                         VerticalAlignment="Center"
                         Width="44" Height="64"
                         CornerRadius="8"
-                        Background="#44000000"
-                        BorderThickness="0"
-                        Foreground="#FFFFFF"
+                        Padding="0"
                         Click="LightboxPrev_Click"
                         AutomationProperties.Name="Previous photo">
                         <FontIcon Glyph="&#xE76B;" FontSize="18" />
                     </Button>
+                    <Grid x:Name="LightboxStage" Grid.Column="1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" SizeChanged="LightboxStage_SizeChanged">
+                        <Image x:Name="LightboxImageBack" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        <Image x:Name="LightboxImageFront" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0" />
+                    </Grid>
                     <Button
                         x:Name="LightboxNextBtn"
-                        HorizontalAlignment="Right"
+                        Grid.Column="2"
+                        Canvas.ZIndex="10"
+                        Style="{StaticResource DittoOobeGlassButtonStyle}"
+                        HorizontalAlignment="Center"
                         VerticalAlignment="Center"
                         Width="44" Height="64"
                         CornerRadius="8"
-                        Background="#44000000"
-                        BorderThickness="0"
-                        Foreground="#FFFFFF"
+                        Padding="0"
                         Click="LightboxNext_Click"
                         AutomationProperties.Name="Next photo">
                         <FontIcon Glyph="&#xE76C;" FontSize="18" />
@@ -110,9 +119,9 @@
                 </Grid>
 
                 <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center" Margin="0,14,0,0">
-                    <Button x:Name="LightboxOpenFolderBtn" Height="36" Padding="14,0" Background="#28FFFFFF" Foreground="#FFFFFF" BorderBrush="#40FFFFFF" BorderThickness="1" Click="LightboxReveal_Click" />
-                    <Button x:Name="LightboxCopyBtn" Height="36" Padding="14,0" Background="#28FFFFFF" Foreground="#FFFFFF" BorderBrush="#40FFFFFF" BorderThickness="1" Click="LightboxCopy_Click" />
-                    <Button x:Name="LightboxDeleteBtn" Height="36" Padding="14,0" Background="#44C81E2B" Foreground="#FFFFFF" BorderBrush="#88C81E2B" BorderThickness="1" Click="LightboxDelete_Click" />
+                    <Button x:Name="LightboxOpenFolderBtn" Style="{StaticResource DittoOobeGlassButtonStyle}" Height="36" Padding="14,0" Click="LightboxReveal_Click" />
+                    <Button x:Name="LightboxCopyBtn" Style="{StaticResource DittoOobeGlassButtonStyle}" Height="36" Padding="14,0" Click="LightboxCopy_Click" />
+                    <Button x:Name="LightboxDeleteBtn" Style="{StaticResource DittoAccentButtonStyle}" Height="36" Padding="14,0" Click="LightboxDelete_Click" />
                 </StackPanel>
             </Grid>
         </Grid>

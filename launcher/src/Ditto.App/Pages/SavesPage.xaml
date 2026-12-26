@@ -23,12 +23,12 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBox x:Name="ProfileNameBox" Grid.Column="0" PlaceholderText="{Binding Loc.ProfilesNewPlaceholder}" />
-                                <Button Grid.Column="1" Content="{Binding Loc.SaveButton}" Click="SaveProfile_Click" />
+                                <TextBox x:Name="ProfileNameBox" Grid.Column="0" Height="34" VerticalAlignment="Center" PlaceholderText="{Binding Loc.ProfilesNewPlaceholder}" />
+                                <Button Grid.Column="1" Style="{StaticResource DittoSecondaryButtonStyle}" Height="34" VerticalAlignment="Center" Content="{Binding Loc.SaveButton}" Click="SaveProfile_Click" />
                             </Grid>
                             <StackPanel Orientation="Horizontal" Spacing="8">
-                                <Button Content="{Binding Loc.ExportButton}" Click="ExportProfile_Click" />
-                                <Button Content="{Binding Loc.ImportButton}" Click="ImportProfile_Click" />
+                                <Button Style="{StaticResource DittoSecondaryButtonStyle}" Content="{Binding Loc.ExportButton}" Click="ExportProfile_Click" />
+                                <Button Style="{StaticResource DittoSecondaryButtonStyle}" Content="{Binding Loc.ImportButton}" Click="ImportProfile_Click" />
                             </StackPanel>
                             <TextBlock x:Name="ProfilesEmptyText" Text="{Binding Loc.ProfilesEmpty}" Style="{StaticResource DittoSubtitleStyle}" Visibility="Collapsed" />
                             <StackPanel x:Name="ProfilesListPanel" Spacing="6" />
@@ -42,9 +42,10 @@
                             <TextBlock Text="{Binding ActiveSavesPath}" FontSize="12" Foreground="{ThemeResource DittoTextSecondaryBrush}" TextWrapping="Wrap" />
                             <TextBlock x:Name="LinkTargetText" FontSize="11" Foreground="{ThemeResource DittoAccentTextBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
                             <StackPanel Orientation="Horizontal" Spacing="8">
-                                <Button Content="{Binding Loc.BackupButton}" Click="BackupSaves_Click" />
-                                <Button Content="{Binding Loc.OpenFolderButton}" Click="OpenSaves_Click" />
-                                <Button Content="{Binding Loc.RefreshButton}" Click="RefreshSaves_Click" />
+                                <Button Style="{StaticResource DittoSecondaryButtonStyle}" Content="{Binding Loc.BackupButton}" Click="BackupSaves_Click" />
+                                <Border Width="1" Height="18" Background="{ThemeResource DittoBorderBrush}" VerticalAlignment="Center" />
+                                <Button Style="{StaticResource DittoSubtleButtonStyle}" Content="{Binding Loc.OpenFolderButton}" Click="OpenSaves_Click" />
+                                <Button Style="{StaticResource DittoSubtleButtonStyle}" Content="{Binding Loc.RefreshButton}" Click="RefreshSaves_Click" />
                             </StackPanel>
                             <InfoBar x:Name="SavesErrorBar" Severity="Error" IsClosable="False" IsOpen="False" />
                             <TextBlock x:Name="SavesEmptyText" Text="{Binding Loc.SavesEmptyBody}" Style="{StaticResource DittoSubtitleStyle}" Visibility="Collapsed" />
@@ -55,7 +56,7 @@
 
                 <StackPanel Grid.Column="1" Spacing="16">
                     <!-- Backups -->
-                    <Border Style="{StaticResource DittoCardStyle}">
+                    <Border x:Name="BackupsCard" Style="{StaticResource DittoCardStyle}">
                         <StackPanel Spacing="10">
                             <TextBlock Text="{Binding Loc.SavesBackupsTitle}" Style="{StaticResource DittoSectionHeaderStyle}" />
                             <TextBlock x:Name="BackupsEmptyText" Text="{Binding Loc.SavesBackupsEmpty}" Style="{StaticResource DittoSubtitleStyle}" Visibility="Collapsed" />
@@ -64,7 +65,7 @@
                     </Border>
 
                     <!-- Discovered sibling saves -->
-                    <Border Style="{StaticResource DittoCardStyle}">
+                    <Border x:Name="DiscoveredCard" Style="{StaticResource DittoCardStyle}">
                         <StackPanel Spacing="10">
                             <TextBlock Text="{Binding Loc.SavesDiscoverTitle}" Style="{StaticResource DittoSectionHeaderStyle}" />
                             <StackPanel x:Name="DiscoveredPanel" Spacing="8" />

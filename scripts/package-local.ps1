@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Version = "0.7.1-win-x64",
+    [string]$Version = "0.7.2-win-x64",
     [string]$RepoRoot = (Split-Path -Parent $PSScriptRoot),
     [string]$CargoTargetDir = "",
     [string]$OutRoot = (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)),

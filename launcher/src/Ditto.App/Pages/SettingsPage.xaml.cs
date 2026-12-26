@@ -24,6 +24,7 @@ public sealed partial class SettingsPage : Page, ISearchTargetPage
             _vm.Loc.PropertyChanged += OnLocChanged;
             _vm.PropertyChanged += OnVmChanged;
             RefreshView();
+            UiMotionHelper.StaggerEntrance(AppearanceCard, AboutCard, PathsCard);
         };
         Unloaded += (_, _) =>
         {
@@ -51,7 +52,11 @@ public sealed partial class SettingsPage : Page, ISearchTargetPage
 
     private void OnVmChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(MainViewModel.UpdateResult) or nameof(MainViewModel.IsCheckingUpdates))
+        if (e.PropertyName is nameof(MainViewModel.UpdateResult)
+            or nameof(MainViewModel.IsCheckingUpdates)
+            or nameof(MainViewModel.IsDownloadingUpdate)
+            or nameof(MainViewModel.UpdateDownloadPercent)
+            or nameof(MainViewModel.UpdateStageText))
         {
             UpdateReleaseButtons();
         }
@@ -65,8 +70,8 @@ public sealed partial class SettingsPage : Page, ISearchTargetPage
             var isZh = _vm.Loc.IsChinese;
             var onText = _vm.Loc.Get("ToggleOn");
             var offText = _vm.Loc.Get("ToggleOff");
-            RememberWindowToggle.OnContent = AutoMinimizeToggle.OnContent = onText;
-            RememberWindowToggle.OffContent = AutoMinimizeToggle.OffContent = offText;
+            RememberWindowToggle.OnContent = AutoMinimizeToggle.OnContent = AutoCheckUpdatesToggle.OnContent = onText;
+            RememberWindowToggle.OffContent = AutoMinimizeToggle.OffContent = AutoCheckUpdatesToggle.OffContent = offText;
 
             foreach (ComboBoxItem item in LangCombo.Items.OfType<ComboBoxItem>())
             {
@@ -85,6 +90,7 @@ public sealed partial class SettingsPage : Page, ISearchTargetPage
 
             RememberWindowToggle.IsOn = _vm.Config.RememberWindowState;
             AutoMinimizeToggle.IsOn = _vm.Config.Launch.AutoMinimize;
+            AutoCheckUpdatesToggle.IsOn = _vm.Config.AutoCheckUpdates;
 
             GameDirBox.Text = _vm.Config.Paths.GameDir;
             RuntimeExeBox.Text = _vm.Config.Paths.RuntimeExe;
@@ -103,14 +109,25 @@ public sealed partial class SettingsPage : Page, ISearchTargetPage
 
     private void UpdateReleaseButtons()
     {
-        CheckUpdatesBtn.IsEnabled = !_vm.IsCheckingUpdates;
+        var res = _vm.UpdateResult;
+        CheckUpdatesBtn.IsEnabled = !_vm.IsCheckingUpdates && !_vm.IsDownloadingUpdate;
         OpenReleaseBtn.Content = _vm.Loc.Get("UpdateOpenRelease");
-        OpenReleaseBtn.Visibility = _vm.UpdateResult?.ReleaseUrl is { Length: > 0 } && _vm.UpdateResult.Status != UpdateCheckStatus.Error
+        OpenReleaseBtn.Visibility = res?.ReleaseUrl is { Length: > 0 } && res.Status != UpdateCheckStatus.Error
             ? Visibility.Visible
             : Visibility.Collapsed;
+        InstallUpdateBtn.Content = _vm.Loc.Get("UpdateInstallButton");
+        InstallUpdateBtn.Visibility = res?.Status == UpdateCheckStatus.UpdateAvailable && res.AssetDownloadUrl is { Length: > 0 }
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        InstallUpdateBtn.IsEnabled = !_vm.IsDownloadingUpdate;
+        SettingsUpdateProgressPanel.Visibility = _vm.IsDownloadingUpdate ? Visibility.Visible : Visibility.Collapsed;
+        SettingsUpdateStageText.Text = _vm.UpdateStageText;
+        SettingsUpdateProgressBar.Value = _vm.UpdateDownloadPercent;
     }
 
-    private async void CheckUpdates_Click(object sender, RoutedEventArgs e) => await _vm.CheckForUpdatesAsync();
+    private async void CheckUpdates_Click(object sender, RoutedEventArgs e) => await _vm.CheckForUpdatesAsync(showToast: true, showPopupIfAvailable: true);
+
+    private async void InstallUpdate_Click(object sender, RoutedEventArgs e) => await _vm.InstallUpdateAsync();
 
     private void OpenRelease_Click(object sender, RoutedEventArgs e)
     {
@@ -142,6 +159,7 @@ public sealed partial class SettingsPage : Page, ISearchTargetPage
         if (_loading) return;
         _vm.Config.RememberWindowState = RememberWindowToggle.IsOn;
         _vm.Config.Launch.AutoMinimize = AutoMinimizeToggle.IsOn;
+        _vm.Config.AutoCheckUpdates = AutoCheckUpdatesToggle.IsOn;
         _vm.SaveConfig();
     }
 

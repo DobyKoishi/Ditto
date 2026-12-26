@@ -7,7 +7,7 @@
 <p align="center">
   面向 Windows x64 的 Xbox Series 兼容层，自带原生 WinUI 3 桌面界面。
   <br />
-  <strong>v0.7.1</strong> · Windows 10/11 x64 · GPL-3.0-or-later · <a href="README.md">English</a>
+  <strong>v0.7.2</strong> · Windows 10/11 x64 · GPL-3.0-or-later · <a href="README.md">English</a>
 </p>
 
 <p align="center">
@@ -62,7 +62,7 @@ Ditto 用于在 Windows 10/11 x64 上原生运行受支持的 Xbox Series 游戏
 
 ## 下载与快速上手
 
-1. 前往 [Releases](https://github.com/DobyKoishi/Ditto/releases/latest) 下载 **`Ditto-v0.7.1-win-x64.zip`**（可配合 `SHA256SUMS.txt` 校验完整性）。
+1. 前往 [Releases](https://github.com/DobyKoishi/Ditto/releases/latest) 下载 **`Ditto-v0.7.2-win-x64.zip`**（可配合 `SHA256SUMS.txt` 校验完整性）。
 2. 解压到非 `Program Files` 目录（例如 `D:\Ditto\`）。
 3. 确保已安装 [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0)（Windows App Runtime 已随包自带）。
 4. 打开 `Ditto.exe`：
@@ -76,6 +76,13 @@ Ditto 用于在 Windows 10/11 x64 上原生运行受支持的 Xbox Series 游戏
 游戏内快捷键：
 - **F9**：性能监控面板
 - **F10**：游戏内设置菜单
+
+## v0.7.2 更新内容
+
+- **启动自动检查与一键原地更新**：每次启动自动检查 GitHub Releases（可在 **设置** 中开关），在右下角弹窗提示并展示对应语言的更新日志。下载发布包后自动对照 `SHA256SUMS.txt` 校验 SHA-256，保留用户配置、着色器/管线缓存和可选运行库进行原地解压，同步 `hustler_game.dll` 并自动重启 Ditto。
+- **修复相册灯箱闪烁与按钮重叠**：改为双缓冲淡入淡出切换，使用不透明深色背景避免底层内容透出，并将 `<` / `>` 切换按钮调整为独立三列布局以避免与照片重叠，同时新增 `1 / N` 计数显示。
+- **交互动画与 125% DPI 排版修复**：为画质预设和成就筛选加入滑动高亮指示器，平滑按钮与设置行的悬停/按压过渡，改善 OOBE 到主界面的切换衔接，区分危险操作按钮层级（如重置计时），并修复各页面在 125% 缩放下的对齐与截断问题。
+- **重做游戏内成就弹窗**：紧凑深色卡片布局，左侧显示按稀有度着色的徽章图标（铜 / 银 / 金 / 神话），中部为两行标题与描述，右侧显示成就点数标签。
 
 ## v0.7.1 更新内容
 

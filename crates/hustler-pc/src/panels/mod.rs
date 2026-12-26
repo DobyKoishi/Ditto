@@ -437,21 +437,32 @@ enum Place {
 }
 
 fn toast_page(toast: &crate::system::achievements::UnlockToast) -> Page {
-    use page::{ACCENT, EDGE, GROUND, HEAD, How, QUIET, Side, TEXT, VALUE};
-    let mut p = Page::wide(21.0);
-    let y = p.more(3.1);
-    p.fill([0.0, y], [21.0, 3.1], EDGE);
-    p.fill([0.08, y + 0.08], [20.84, 2.94], GROUND);
-    p.fill([0.08, y + 0.08], [20.84, 0.16], ACCENT);
-    p.fill([0.08, y + 0.24], [20.84, 2.78], HEAD);
-    let label = if toast.gamerscore > 0 {
-        format!("ACHIEVEMENT UNLOCKED  +{} G", toast.gamerscore)
-    } else {
-        "ACHIEVEMENT UNLOCKED".to_owned()
+    use crate::system::achievements::Tier;
+    use page::{ACCENT, CHOSEN, HEAD, How, QUIET, Side, TEXT};
+    let mut p = Page::wide(22.0);
+    let y = p.more(3.2);
+    // Clean Ditto dark card; paint::paint renders the crisp 1px rounded EDGE border automatically.
+    p.fill([0.0, y], [22.0, 3.2], HEAD);
+
+    // Left tier emblem tile matching AchievementsPage colors.
+    let tier_color = match toast.tier {
+        Tier::Mythic => [0xFF, 0x78, 0x82],
+        Tier::Gold => [0xF5, 0x9E, 0x0B],
+        Tier::Silver => [0x9C, 0xA3, 0xAF],
+        Tier::Bronze => [0xCD, 0x7F, 0x32],
     };
-    p.words([0.85, y + 0.55], [19.3, 0.9], label, How::of(VALUE).em(0.76).bold().at(Side::Middle));
-    p.words([0.85, y + 1.48], [19.3, 1.25], toast.title, How::of(TEXT).em(1.06).bold().at(Side::Middle));
-    let _ = QUIET;
+    p.fill([0.5, y + 0.5], [2.2, 2.2], CHOSEN);
+    p.words([0.5, y + 0.5], [2.2, 2.2], "\u{2605}", How::of(tier_color).em(1.25).bold().at(Side::Middle));
+
+    let text_w = if toast.gamerscore > 0 { 14.6 } else { 18.2 };
+    p.words([3.2, y + 0.62], [text_w, 0.82], "Achievement unlocked", How::of(QUIET).em(0.72));
+    p.words([3.2, y + 1.44], [text_w, 1.18], toast.title, How::of(TEXT).em(1.02).bold());
+
+    if toast.gamerscore > 0 {
+        let badge = format!("+{} G", toast.gamerscore);
+        p.fill([18.25, y + 0.96], [3.2, 1.28], ACCENT);
+        p.words([18.25, y + 0.96], [3.2, 1.28], badge, How::of(TEXT).em(0.78).bold().at(Side::Middle));
+    }
     p
 }
 
@@ -503,5 +514,41 @@ mod tests {
         assert_eq!(pads.read(0, at(900)), None);
         let stick = |left_x, left_y| Pads::buttons(&pad::PadState { left_x, left_y, buttons: pad::X, ..Default::default() });
         assert_eq!([stick(0.0, 0.9), stick(-0.7, 0.3), stick(0.5, -0.5)], [pad::X | pad::UP, pad::X | pad::LEFT, pad::X]);
+    }
+
+    #[test]
+    fn achievement_toast_renders_all_tiers_cleanly() {
+        use crate::system::achievements::{Tier, UnlockToast};
+        let samples = [
+            (Tier::Bronze, 10, "Keys Arrival"),
+            (Tier::Silver, 40, "Daredevil Circuit"),
+            (Tier::Gold, 100, "Sunset Over Vice"),
+            (Tier::Mythic, 0, "Vice Legend"),
+        ];
+        for (tier, gs, title) in samples {
+            let page = toast_page(&UnlockToast { id: 1, title, gamerscore: gs, tier });
+            let (size, texels) = paint::paint(&page, 22.0).expect("toast paints cleanly");
+            assert!(size[0] > 400 && size[1] > 50, "unexpected toast size {size:?}");
+            assert_eq!(texels.len(), (size[0] * size[1]) as usize);
+            assert!(texels.iter().any(|&px| px != 0), "toast should not be blank");
+        }
+        if let Ok(out_path) = std::env::var("DITTO_DUMP_TOAST_PREVIEW") {
+            let page = toast_page(&UnlockToast { id: 12, title: "Sunset Over Vice", gamerscore: 100, tier: Tier::Gold });
+            let ([w, h], texels) = paint::paint(&page, 26.0).expect("preview toast");
+            let mut rgb = Vec::with_capacity((w * h * 3) as usize);
+            // Composite premultiplied ARGB over a neutral mid-dark gameplay background (#3a3632)
+            for px in texels {
+                let a = (px >> 24 & 0xFF) as f32 / 255.0;
+                let r = ((px >> 16 & 0xFF) as f32 + 0x3A as f32 * (1.0 - a)).clamp(0.0, 255.0) as u8;
+                let g = ((px >> 8 & 0xFF) as f32 + 0x36 as f32 * (1.0 - a)).clamp(0.0, 255.0) as u8;
+                let b = ((px & 0xFF) as f32 + 0x32 as f32 * (1.0 - a)).clamp(0.0, 255.0) as u8;
+                rgb.extend_from_slice(&[r, g, b]);
+            }
+            let raw = format!("{out_path}.rgb");
+            std::fs::write(&raw, format!("{w} {h}\n")).unwrap();
+            let mut data = std::fs::read(&raw).unwrap();
+            data.extend_from_slice(&rgb);
+            std::fs::write(&raw, data).unwrap();
+        }
     }
 }

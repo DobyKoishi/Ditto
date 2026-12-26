@@ -16,6 +16,8 @@ public sealed partial class GalleryPage : Page, ISearchTargetPage
     private readonly MainViewModel _vm = App.ViewModel;
     private readonly List<GalleryPhotoItem> _photos = [];
     private int _activeIndex = -1;
+    private int _lightboxLoadToken;
+    private bool _lightboxClosing;
 
     public GalleryPage()
     {
@@ -78,6 +80,13 @@ public sealed partial class GalleryPage : Page, ISearchTargetPage
                 Width = 280,
                 Height = 158
             };
+            var imgClip = new Border
+            {
+                CornerRadius = new CornerRadius(7, 7, 0, 0),
+                Width = 280,
+                Height = 158,
+                Child = img
+            };
 
             var info = new StackPanel
             {
@@ -104,7 +113,7 @@ public sealed partial class GalleryPage : Page, ISearchTargetPage
             });
 
             var stack = new StackPanel();
-            stack.Children.Add(img);
+            stack.Children.Add(imgClip);
             stack.Children.Add(info);
 
             var card = new Border
@@ -114,9 +123,12 @@ public sealed partial class GalleryPage : Page, ISearchTargetPage
                 BorderThickness = new Thickness(1),
                 Style = SettingControlFactory.GetStyle("DittoCardStyle"),
                 Padding = new Thickness(0),
+                BackgroundTransition = new Microsoft.UI.Xaml.BrushTransition { Duration = TimeSpan.FromMilliseconds(140) },
                 Tag = photo,
                 Child = stack
             };
+            card.PointerEntered += (_, _) => card.BorderBrush = SettingControlFactory.ResolveThemeBrush(card, "DittoAccentBrush");
+            card.PointerExited += (_, _) => card.ClearValue(Border.BorderBrushProperty);
             PhotosGrid.Items.Add(card);
         }
 
@@ -144,41 +156,122 @@ public sealed partial class GalleryPage : Page, ISearchTargetPage
         }
     }
 
-    private void OpenLightbox(int index)
+    private void LightboxStage_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (index < 0 || index >= _photos.Count) return;
-        _activeIndex = index;
+        LightboxStage.Clip = new Microsoft.UI.Xaml.Media.RectangleGeometry
+        {
+            Rect = new Windows.Foundation.Rect(0, 0, Math.Max(0, e.NewSize.Width), Math.Max(0, e.NewSize.Height))
+        };
+    }
+
+    private void UpdateLightboxMetadata(int index)
+    {
         var photo = _photos[index];
-        LightboxImage.Source = new BitmapImage(new Uri(photo.FilePath));
         LightboxTitleText.Text = photo.FileName;
         var dims = string.IsNullOrEmpty(photo.DimensionsText) ? string.Empty : $"{photo.DimensionsText} · ";
         LightboxMetaText.Text = $"{dims}{photo.FileSizeText} · {photo.CapturedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm}";
+        LightboxCounterText.Text = $"{index + 1} / {_photos.Count}";
         LightboxPrevBtn.IsEnabled = _photos.Count > 1;
         LightboxNextBtn.IsEnabled = _photos.Count > 1;
+    }
+
+    private void OpenLightbox(int index)
+    {
+        if (index < 0 || index >= _photos.Count) return;
+        _lightboxClosing = false;
+        _lightboxLoadToken++;
+        _activeIndex = index;
+
+        var photo = _photos[index];
+        var bmp = new BitmapImage { DecodePixelWidth = 1920, UriSource = new Uri(photo.FilePath) };
+        LightboxImageBack.Source = bmp;
+        LightboxImageBack.Opacity = 1;
+        if (LightboxImageBack.RenderTransform is Microsoft.UI.Xaml.Media.TranslateTransform bt) bt.X = 0;
+        LightboxImageFront.Source = null;
+        LightboxImageFront.Opacity = 0;
+
+        UpdateLightboxMetadata(index);
         LightboxOverlay.Visibility = Visibility.Visible;
         UiMotionHelper.FadeSlideIn(LightboxOverlay, fromY: 8, durationMs: 180);
         LightboxOverlay.Focus(FocusState.Programmatic);
     }
 
+    private void SwitchLightboxPhoto(int index, int direction)
+    {
+        if (index < 0 || index >= _photos.Count || index == _activeIndex) return;
+        _activeIndex = index;
+        var token = ++_lightboxLoadToken;
+        UpdateLightboxMetadata(index);
+
+        var photo = _photos[index];
+        var nextBmp = new BitmapImage { DecodePixelWidth = 1920 };
+        var transitioned = false;
+
+        void RunTransition(bool succeeded)
+        {
+            if (transitioned || token != _lightboxLoadToken || _lightboxClosing) return;
+            transitioned = true;
+            if (!succeeded)
+            {
+                LightboxImageFront.Source = null;
+                LightboxImageFront.Opacity = 0;
+                return;
+            }
+            LightboxImageBack.Opacity = 1;
+            UiMotionHelper.CrossfadePair(LightboxImageFront, LightboxImageBack, direction * 24, 180, onCompleted: () =>
+            {
+                if (token != _lightboxLoadToken || _lightboxClosing) return;
+                LightboxImageBack.Source = nextBmp;
+                LightboxImageBack.Opacity = 1;
+                if (LightboxImageBack.RenderTransform is Microsoft.UI.Xaml.Media.TranslateTransform bt) bt.X = 0;
+                LightboxImageFront.Source = null;
+                LightboxImageFront.Opacity = 0;
+                if (LightboxImageFront.RenderTransform is Microsoft.UI.Xaml.Media.TranslateTransform ft) ft.X = 0;
+            });
+        }
+
+        nextBmp.ImageOpened += (_, _) => RunTransition(true);
+        nextBmp.ImageFailed += (_, _) => RunTransition(false);
+
+        // Attach to live Image BEFORE setting UriSource so WinUI 3 starts decoding and fires ImageOpened.
+        LightboxImageFront.Opacity = 0;
+        LightboxImageFront.Source = nextBmp;
+        nextBmp.UriSource = new Uri(photo.FilePath);
+        if (nextBmp.PixelWidth > 0)
+        {
+            RunTransition(true);
+        }
+    }
+
     private void CloseLightbox()
     {
-        LightboxOverlay.Visibility = Visibility.Collapsed;
-        LightboxImage.Source = null;
-        _activeIndex = -1;
+        if (_lightboxClosing || LightboxOverlay.Visibility != Visibility.Visible) return;
+        _lightboxClosing = true;
+        _lightboxLoadToken++;
+        UiMotionHelper.FadeSlideOut(LightboxOverlay, toY: 6, durationMs: 150, onCompleted: () =>
+        {
+            LightboxOverlay.Visibility = Visibility.Collapsed;
+            LightboxOverlay.Opacity = 1;
+            if (LightboxOverlay.RenderTransform is Microsoft.UI.Xaml.Media.TranslateTransform tt) tt.Y = 0;
+            LightboxImageBack.Source = null;
+            LightboxImageFront.Source = null;
+            _activeIndex = -1;
+            _lightboxClosing = false;
+        });
     }
 
     private void LightboxClose_Click(object sender, RoutedEventArgs e) => CloseLightbox();
 
     private void LightboxPrev_Click(object sender, RoutedEventArgs e)
     {
-        if (_photos.Count == 0) return;
-        OpenLightbox((_activeIndex - 1 + _photos.Count) % _photos.Count);
+        if (_photos.Count <= 1) return;
+        SwitchLightboxPhoto((_activeIndex - 1 + _photos.Count) % _photos.Count, direction: -1);
     }
 
     private void LightboxNext_Click(object sender, RoutedEventArgs e)
     {
-        if (_photos.Count == 0) return;
-        OpenLightbox((_activeIndex + 1) % _photos.Count);
+        if (_photos.Count <= 1) return;
+        SwitchLightboxPhoto((_activeIndex + 1) % _photos.Count, direction: 1);
     }
 
     private void LightboxOverlay_KeyDown(object sender, KeyRoutedEventArgs e)

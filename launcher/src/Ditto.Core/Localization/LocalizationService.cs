@@ -188,4 +188,5 @@ public sealed class LocalizationService : INotifyPropertyChanged
     public string UpdateCheckButton => Get(nameof(UpdateCheckButton));
     public string UpdateCurrentVersion => Get(nameof(UpdateCurrentVersion));
     public string SettingsRunOobe => Get(nameof(SettingsRunOobe));
+    public string SettingsAutoCheckUpdates => Get(nameof(SettingsAutoCheckUpdates));
 }

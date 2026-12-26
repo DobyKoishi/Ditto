@@ -13,7 +13,7 @@
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
-                <Border Grid.Column="0" Style="{StaticResource DittoCardStyle}" VerticalAlignment="Top">
+                <Border x:Name="ScreenCard" Grid.Column="0" Style="{StaticResource DittoCardStyle}" VerticalAlignment="Top">
                     <StackPanel Spacing="10">
                         <TextBlock Text="{Binding Loc.DisplayScreenSection}" Style="{StaticResource DittoSectionHeaderStyle}" Margin="0,0,0,2" />
                         <StackPanel x:Name="DisplaySettingsPanel" Spacing="6" />
@@ -21,13 +21,13 @@
                 </Border>
 
                 <StackPanel Grid.Column="1" Spacing="16">
-                    <Border Style="{StaticResource DittoCardStyle}">
+                    <Border x:Name="MonitorCard" Style="{StaticResource DittoCardStyle}">
                         <StackPanel Spacing="12">
                             <Border x:Name="MonitorRow" CornerRadius="6" Padding="8,4" Margin="-8,0,-8,0" BorderThickness="1" BorderBrush="Transparent">
                                 <Grid ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="220" />
+                                        <ColumnDefinition Width="176" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Grid.Column="0" Text="{Binding Loc.DisplayMonitorLabel}" FontSize="13" FontWeight="Medium" VerticalAlignment="Center" />
                                     <ComboBox x:Name="MonitorCombo" Grid.Column="1" HorizontalAlignment="Stretch" SelectionChanged="MonitorCombo_SelectionChanged" />
@@ -39,17 +39,23 @@
                             </Border>
 
                             <Border Background="{ThemeResource DittoStatusNeutralBg}" CornerRadius="6" Padding="12,10">
-                                <StackPanel Orientation="Horizontal" Spacing="14">
-                                    <TextBlock Text="{Binding Loc.DisplayInternalPreview}" FontSize="12" Foreground="{ThemeResource DittoTextSecondaryBrush}" />
-                                    <TextBlock Text="{Binding OutputResText}" FontSize="12" FontWeight="SemiBold" />
-                                    <TextBlock Text="->" FontSize="12" Foreground="{ThemeResource DittoTextSecondaryBrush}" />
-                                    <TextBlock Text="{Binding RenderResText}" FontSize="12" FontWeight="SemiBold" />
-                                </StackPanel>
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="{Binding Loc.DisplayInternalPreview}" FontSize="12" Foreground="{ThemeResource DittoTextSecondaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding OutputResText}" FontSize="12" FontWeight="SemiBold" />
+                                        <TextBlock Text="->" FontSize="12" Foreground="{ThemeResource DittoTextSecondaryBrush}" />
+                                        <TextBlock Text="{Binding RenderResText}" FontSize="12" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </Grid>
                             </Border>
                         </StackPanel>
                     </Border>
 
-                    <Border Style="{StaticResource DittoCardStyle}">
+                    <Border x:Name="OverlayCard" Style="{StaticResource DittoCardStyle}">
                         <StackPanel Spacing="10">
                             <TextBlock Text="{Binding Loc.DisplayOverlaySection}" Style="{StaticResource DittoSectionHeaderStyle}" Margin="0,0,0,2" />
                             <StackPanel x:Name="OverlaySettingsPanel" Spacing="6" />

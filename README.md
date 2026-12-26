@@ -7,7 +7,7 @@
 <p align="center">
   A tuned Windows x64 Xbox Series compatibility layer with a native WinUI 3 desktop interface.
   <br />
-  <strong>v0.7.1</strong> · Windows 10/11 x64 · GPL-3.0-or-later · <a href="README.zh-CN.md">简体中文</a>
+  <strong>v0.7.2</strong> · Windows 10/11 x64 · GPL-3.0-or-later · <a href="README.zh-CN.md">简体中文</a>
 </p>
 
 <p align="center">
@@ -62,7 +62,7 @@ Common matched settings across all runs:
 
 ## Download & Quick Start
 
-1. Download **`Ditto-v0.7.1-win-x64.zip`** from the [Releases](https://github.com/DobyKoishi/Ditto/releases/latest) page (verify with `SHA256SUMS.txt` if desired).
+1. Download **`Ditto-v0.7.2-win-x64.zip`** from the [Releases](https://github.com/DobyKoishi/Ditto/releases/latest) page (verify with `SHA256SUMS.txt` if desired).
 2. Extract to a folder outside `Program Files` (for example `D:\Ditto\`).
 3. Ensure the [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0) is installed. Windows App Runtime is already bundled with the app.
 4. Open `Ditto.exe`:
@@ -76,6 +76,13 @@ Common matched settings across all runs:
 While playing:
 - **F9**: performance overlay
 - **F10**: in-game settings menu
+
+## What's New in v0.7.2
+
+- **Auto-check updates & in-app self-updater**: Checks GitHub Releases automatically on every launch (configurable in **Settings**) and shows a bottom-right update notification with localized EN / ZH-CN changelog notes. Downloads the release archive, verifies its SHA-256 checksum against `SHA256SUMS.txt`, extracts in place while preserving user config, shader/pipeline caches, and optional runtimes, syncs `hustler_game.dll`, and relaunches Ditto.
+- **Gallery lightbox fixes**: Replaced flickering single-image swaps with a dual-buffer crossfade, opaque dark backdrop, and non-overlapping 3-column `<` / `>` navigation layout with a `1 / N` photo counter.
+- **Interaction polish & DPI layout fixes**: Added sliding active indicators on graphics presets and achievement filters, smooth hover/press transitions across buttons and setting rows, smooth OOBE-to-launcher handoff, clear button hierarchy (separating destructive actions like reset timer), and alignment fixes across all pages at 125% DPI.
+- **Redesigned in-game achievement toast**: Compact dark toast card with tier-colored emblem badge (Bronze / Silver / Gold / Mythic), two-line title and description, and Gamerscore pill.
 
 ## What's New in v0.7.1
 

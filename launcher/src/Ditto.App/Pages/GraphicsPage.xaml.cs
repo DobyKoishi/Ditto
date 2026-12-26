@@ -30,7 +30,9 @@ public sealed partial class GraphicsPage : Page, ISearchTargetPage
             _vm.Loc.PropertyChanged += OnLocChanged;
             _vm.PropertyChanged += OnVmChanged;
             BuildCategories();
-            UpdatePresetButtons();
+            UpdatePresetButtons(animate: false);
+            UiMotionHelper.StaggerEntrance(PresetStripCard, CategoriesPanel, InspectorCard, InspectorVramCard);
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => UpdatePresetIndicator(animate: false));
         };
         Unloaded += (_, _) =>
         {
@@ -65,27 +67,63 @@ public sealed partial class GraphicsPage : Page, ISearchTargetPage
     private void OnLocChanged(object? sender, PropertyChangedEventArgs e)
     {
         BuildCategories();
-        UpdatePresetButtons();
+        UpdatePresetButtons(animate: false);
     }
 
     private void OnVmChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(MainViewModel.ActivePresetId))
         {
-            UpdatePresetButtons();
+            UpdatePresetButtons(animate: true);
+        }
+        else if (e.PropertyName == nameof(MainViewModel.InspectedSetting))
+        {
+            UiMotionHelper.FadeSlideIn(InspectorBodyStack, fromY: 4, durationMs: 140);
         }
     }
 
-    private void UpdatePresetButtons()
+    private void PresetButtonsGrid_SizeChanged(object sender, SizeChangedEventArgs e) => UpdatePresetIndicator(animate: false);
+
+    private void UpdatePresetButtons(bool animate = false)
     {
         AutoConfigBtn.Content = _vm.Loc.Get("AutoConfigShortButton");
         BtnCustom.Content = _vm.Loc.Get("PresetCustomLabel");
 
-        SettingControlFactory.ApplyPresetButtonVisual(BtnSeriesS, string.Equals(_vm.ActivePresetId, PresetCatalog.SeriesSId, StringComparison.OrdinalIgnoreCase));
-        SettingControlFactory.ApplyPresetButtonVisual(BtnSeriesX, string.Equals(_vm.ActivePresetId, PresetCatalog.SeriesXId, StringComparison.OrdinalIgnoreCase));
-        SettingControlFactory.ApplyPresetButtonVisual(BtnSeriesXAdv, string.Equals(_vm.ActivePresetId, PresetCatalog.SeriesXAdvancedId, StringComparison.OrdinalIgnoreCase));
-        SettingControlFactory.ApplyPresetButtonVisual(BtnPs5Pro, string.Equals(_vm.ActivePresetId, PresetCatalog.Ps5ProId, StringComparison.OrdinalIgnoreCase));
-        SettingControlFactory.ApplyPresetButtonVisual(BtnCustom, string.Equals(_vm.ActivePresetId, PresetCatalog.CustomId, StringComparison.OrdinalIgnoreCase));
+        var slotActive = SettingControlFactory.GetStyle("DittoPresetSlotActiveButtonStyle");
+        var slotNormal = SettingControlFactory.GetStyle("DittoPresetSlotButtonStyle");
+        foreach (var (btn, id) in new[]
+        {
+            (BtnSeriesS, PresetCatalog.SeriesSId),
+            (BtnSeriesX, PresetCatalog.SeriesXId),
+            (BtnSeriesXAdv, PresetCatalog.SeriesXAdvancedId),
+            (BtnPs5Pro, PresetCatalog.Ps5ProId),
+            (BtnCustom, PresetCatalog.CustomId)
+        })
+        {
+            var isActive = string.Equals(_vm.ActivePresetId, id, StringComparison.OrdinalIgnoreCase);
+            if (isActive && slotActive is not null) btn.Style = slotActive;
+            else if (!isActive && slotNormal is not null) btn.Style = slotNormal;
+        }
+        UpdatePresetIndicator(animate);
+    }
+
+    private void UpdatePresetIndicator(bool animate)
+    {
+        Button? activeBtn = _vm.ActivePresetId?.ToLowerInvariant() switch
+        {
+            PresetCatalog.SeriesSId => BtnSeriesS,
+            PresetCatalog.SeriesXId => BtnSeriesX,
+            PresetCatalog.SeriesXAdvancedId => BtnSeriesXAdv,
+            PresetCatalog.Ps5ProId => BtnPs5Pro,
+            PresetCatalog.CustomId => BtnCustom,
+            _ => null
+        };
+        if (activeBtn is null)
+        {
+            PresetActiveIndicator.Visibility = Visibility.Collapsed;
+            return;
+        }
+        UiMotionHelper.ApplySlidingIndicator(PresetActiveIndicator, activeBtn, PresetButtonsGrid, animate, durationMs: 220);
     }
 
     private void BuildCategories()

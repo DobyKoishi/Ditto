@@ -21,6 +21,7 @@ public sealed partial class ControlsPage : Page, ISearchTargetPage
         {
             _vm.Loc.PropertyChanged += OnLocChanged;
             BuildUi();
+            UiMotionHelper.StaggerEntrance(FixesCard, DualSenseCard, BindingsCard, ActionBindingsCard);
         };
         Unloaded += (_, _) => _vm.Loc.PropertyChanged -= OnLocChanged;
     }
@@ -120,7 +121,7 @@ public sealed partial class ControlsPage : Page, ISearchTargetPage
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(220) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            var label = new TextBlock { Text = rowModel.Key, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+            var label = new TextBlock { Text = rowModel.Key, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
             var box = new TextBox { Text = rowModel.Value, PlaceholderText = placeholder };
             box.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, rowModel.Key);
             box.LostFocus += (_, _) =>

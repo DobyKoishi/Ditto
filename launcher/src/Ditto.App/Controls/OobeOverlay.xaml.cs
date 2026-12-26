@@ -27,8 +27,10 @@ public sealed partial class OobeOverlay : UserControl
     private TimeSpan _startTime;
     private bool _inHeroSequence;
     private bool _headlineBuilt;
+    private bool _finishing;
     private readonly List<(TextBlock Text, TranslateTransform Offset, ScaleTransform Scale)> _headlineWords = [];
 
+    public event EventHandler? Exiting;
     public event EventHandler<bool>? Completed;
     public Button LanguageButton => OobeLangToggleBtn;
 
@@ -276,19 +278,25 @@ public sealed partial class OobeOverlay : UserControl
 
     private void HeroNextBtn_Click(object sender, RoutedEventArgs e)
     {
-        HeroWelcomeStage.Visibility = Visibility.Collapsed;
-        SetupStage.Visibility = Visibility.Visible;
-        SetupStage.Opacity = 0.08;
+        UiMotionHelper.FadeSlideOut(HeroWelcomeStage, toY: -10, durationMs: 160, onCompleted: () =>
+        {
+            HeroWelcomeStage.Visibility = Visibility.Collapsed;
+            HeroWelcomeStage.Opacity = 1;
+            if (HeroWelcomeStage.RenderTransform is TranslateTransform ht) ht.Y = 0;
 
-        if (_existing?.HasExistingConfig == true)
-        {
-            PopulateReturningSummary();
-            ShowSubView(ReturningView);
-        }
-        else
-        {
-            ShowSubView(ChooseView);
-        }
+            SetupStage.Visibility = Visibility.Visible;
+            UiMotionHelper.FadeSlideIn(SetupStage, fromY: 14, durationMs: 240);
+
+            if (_existing?.HasExistingConfig == true)
+            {
+                PopulateReturningSummary();
+                ShowSubView(ReturningView);
+            }
+            else
+            {
+                ShowSubView(ChooseView);
+            }
+        });
     }
 
     private void OnLocChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -786,7 +794,9 @@ public sealed partial class OobeOverlay : UserControl
 
     private void FinishOobe(bool startCompile)
     {
-        StopAnimation();
+        if (_finishing) return;
+        _finishing = true;
+
         if (_vm is not null)
         {
             _vm.Loc.PropertyChanged -= OnLocChanged;
@@ -794,8 +804,21 @@ public sealed partial class OobeOverlay : UserControl
             _vm.SaveConfig();
         }
 
-        Visibility = Visibility.Collapsed;
-        Completed?.Invoke(this, startCompile);
+        Exiting?.Invoke(this, EventArgs.Empty);
+
+        UiMotionHelper.FadeScaleOut(OverlayRoot, toScale: 1.035, durationMs: 300, onCompleted: () =>
+        {
+            StopAnimation();
+            Visibility = Visibility.Collapsed;
+            OverlayRoot.Opacity = 1;
+            if (OverlayRoot.RenderTransform is ScaleTransform st)
+            {
+                st.ScaleX = 1.0;
+                st.ScaleY = 1.0;
+            }
+            _finishing = false;
+            Completed?.Invoke(this, startCompile);
+        });
     }
 
     private static string PresetDisplayName(string id) => id switch

@@ -23,6 +23,7 @@ public sealed partial class AchievementsPage : Page, ISearchTargetPage
             ApplyLabels();
             Reload();
             UiMotionHelper.StaggerEntrance(SummaryCard, RowsPanel);
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => UpdateFilterIndicator(animate: false));
         };
         Unloaded += (_, _) => _vm.Loc.PropertyChanged -= OnLocChanged;
     }
@@ -48,7 +49,7 @@ public sealed partial class AchievementsPage : Page, ISearchTargetPage
         FilterUnlockedBtn.Content = isZh ? "已解锁" : "Unlocked";
         FilterLockedBtn.Content = isZh ? "未解锁" : "Locked";
         SearchBox.PlaceholderText = isZh ? "筛选成就..." : "Filter achievements...";
-        ShowSecretsToggle.Header = isZh ? "显示隐藏成就" : "Show secrets";
+        ShowSecretsLabel.Text = isZh ? "显示隐藏成就" : "Show secrets";
         UpdateFilterButtons();
     }
 
@@ -69,12 +70,14 @@ public sealed partial class AchievementsPage : Page, ISearchTargetPage
         UnlockedValue.Text = $"{unlockedTotal} / {allTotal}";
         FilterAllBtn.Content = isZh ? $"全部 ({allTotal})" : $"All ({allTotal})";
         ScoreValue.Text = $"{_snapshot.GamerscoreEarned} / {_snapshot.GamerscoreTotal} G";
+        var pct = Math.Clamp((int)Math.Round(unlockedTotal * 100.0 / Math.Max(1, allTotal)), 0, 100);
+        CompletionPercentText.Text = $"{pct}%";
 
         if (_snapshot.SaveInfo.SlotCount > 0)
         {
             var latest = _snapshot.SaveInfo.LatestSlotName ?? "Save";
             SaveSyncStatusText.Text = isZh
-                ? $"已检测 {_snapshot.SaveInfo.SlotCount} 个存档槽位（最新：{latest}）。启动游戏后会自动静默同步任务进度。"
+                ? $"已检测 {_snapshot.SaveInfo.SlotCount} 个存档槽位（最新：{latest}），启动游戏后会自动静默同步任务进度。"
                 : $"{_snapshot.SaveInfo.SlotCount} save slots detected (latest: {latest}). Progress auto-syncs silently in game.";
         }
         else
@@ -96,11 +99,28 @@ public sealed partial class AchievementsPage : Page, ISearchTargetPage
         UiMotionHelper.AnimateWidth(ProgressFill, ProgressTrack.ActualWidth * ratio, 300);
     }
 
-    private void UpdateFilterButtons()
+    private void FilterBarGrid_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateFilterIndicator(animate: false);
+
+    private void UpdateFilterButtons(bool animate = false)
     {
-        SettingControlFactory.ApplyPresetButtonVisual(FilterAllBtn, _filter == "all");
-        SettingControlFactory.ApplyPresetButtonVisual(FilterUnlockedBtn, _filter == "unlocked");
-        SettingControlFactory.ApplyPresetButtonVisual(FilterLockedBtn, _filter == "locked");
+        var active = SettingControlFactory.GetStyle("DittoPresetSlotActiveButtonStyle");
+        var inactive = SettingControlFactory.GetStyle("DittoSegmentedButtonStyle");
+        if (active is null || inactive is null) return;
+        FilterAllBtn.Style = _filter == "all" ? active : inactive;
+        FilterUnlockedBtn.Style = _filter == "unlocked" ? active : inactive;
+        FilterLockedBtn.Style = _filter == "locked" ? active : inactive;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => UpdateFilterIndicator(animate));
+    }
+
+    private void UpdateFilterIndicator(bool animate)
+    {
+        var target = _filter switch
+        {
+            "unlocked" => FilterUnlockedBtn,
+            "locked" => FilterLockedBtn,
+            _ => FilterAllBtn
+        };
+        UiMotionHelper.ApplySlidingIndicator(FilterActiveIndicator, target, FilterBarGrid, animate, durationMs: 190);
     }
 
     private void RenderRows()
@@ -228,8 +248,9 @@ public sealed partial class AchievementsPage : Page, ISearchTargetPage
         if (sender is Button { Tag: string tag })
         {
             _filter = tag;
-            UpdateFilterButtons();
+            UpdateFilterButtons(animate: true);
             RenderRows();
+            UiMotionHelper.FadeSlideIn(RowsPanel, fromY: 6, durationMs: 160);
         }
     }
 

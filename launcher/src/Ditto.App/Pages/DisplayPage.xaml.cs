@@ -25,6 +25,7 @@ public sealed partial class DisplayPage : Page, ISearchTargetPage
             _vm.Loc.PropertyChanged += OnLocChanged;
             _vm.PropertyChanged += OnVmChanged;
             BuildUi();
+            UiMotionHelper.StaggerEntrance(ScreenCard, MonitorCard, OverlayCard);
         };
         Unloaded += (_, _) =>
         {
@@ -72,7 +73,7 @@ public sealed partial class DisplayPage : Page, ISearchTargetPage
             {
                 var item = _vm.GetSetting(key);
                 if (item is null) continue;
-                var row = SettingControlFactory.CreateSettingRow(_vm, item, includeDescription: true, controlWidth: 218);
+                var row = SettingControlFactory.CreateSettingRow(_vm, item, includeDescription: true, controlWidth: 176);
                 DisplaySettingsPanel.Children.Add(row);
                 _rowMap[key] = row;
             }
@@ -82,7 +83,7 @@ public sealed partial class DisplayPage : Page, ISearchTargetPage
             {
                 var item = _vm.GetSetting(key);
                 if (item is null) continue;
-                var row = SettingControlFactory.CreateSettingRow(_vm, item, includeDescription: true, controlWidth: 210);
+                var row = SettingControlFactory.CreateSettingRow(_vm, item, includeDescription: true, controlWidth: 176);
                 OverlaySettingsPanel.Children.Add(row);
                 _rowMap[key] = row;
             }
